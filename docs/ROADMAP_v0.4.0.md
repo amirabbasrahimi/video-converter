@@ -2,7 +2,7 @@
 
 Decision date: 2026-12-24
 Baseline: v0.3.0 local web edition
-Implementation target: Web UI + shared FFmpeg core first; desktop UI parity is a follow-up unless explicitly included after estimating its scope.
+Implementation target: Web UI + shared FFmpeg core first. Desktop UI parity is explicitly deferred to a follow-up; Windows and Debian installers package the current native desktop UI.
 
 ## Approved for v0.4.0
 
@@ -17,7 +17,7 @@ Implementation target: Web UI + shared FFmpeg core first; desktop UI parity is a
 
 - Debian package (.deb): approved. Build an amd64 package first for Ubuntu 24.04, with explicit dependencies and desktop launcher/icon; verify install, launch, upgrade/uninstall on a clean VM before publishing. Evaluate arm64 separately.
 - Docker: maintain two explicit targets: headless CLI (default) and optional Web. Web must publish loopback only, use explicit read-only input and writable output mounts, non-root execution, dropped capabilities, read-only root filesystem, bounded temporary storage and configurable allowed roots. Native remains recommended for ordinary desktop users. Docker is optional.
-- Windows: a GitHub Actions workflow already defines both Inno Setup installer and portable ZIP builds. These are build definitions, not proof of successful current artifacts or a verified public release. Run workflow, inspect artifacts, and test on clean Windows before marking complete.
+- Windows and Debian: build installer, portable ZIP and amd64 .deb in the release workflow; publish all three assets plus SHA256SUMS only when both platform jobs pass. Treat first release as a prerelease until clean-machine testing is complete.
 - macOS native packages, signing/notarization and Apple Silicon/Intel verification: Coming Soon.
 - Windows signed/verified public release and Docker multi-architecture publishing/security CI: Coming Soon.
 

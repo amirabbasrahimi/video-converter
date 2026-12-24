@@ -21,6 +21,10 @@ class EncodeSettings:
     quality: int = 23
     preset: str = "medium"
     audio_bitrate: str = "192k"
+    container: str = "mp4"
+    trim_start: float = 0.0
+    trim_end: float | None = None
+    target_video_bitrate: int | None = None
 
 
 @dataclass(frozen=True)
@@ -78,35 +82,136 @@ def safe_output_stem(name: str, fallback: str) -> str:
 
 def output_path_for(
     source: Path, output_dir: Path, output_name: str = "", reserved: set[Path] | None = None,
+    extension: str = "mp4",
 ) -> Path:
+    extension = extension.lower().lstrip(".")
+    if extension not in {"mp4", "mkv", "mov", "webm", "avi"}:
+        raise ValueError("Unsupported output container.")
     fallback = f"{source.stem}_compressed"
     stem = safe_output_stem(output_name, fallback)
     reserved_paths = {path.resolve() for path in (reserved or set())}
-    candidate = output_dir / f"{stem}.mp4"
+    candidate = output_dir / f"{stem}.{extension}"
     index = 2
     while candidate.exists() or candidate.resolve() in reserved_paths or candidate.resolve() == source.resolve():
-        candidate = output_dir / f"{stem}_{index}.mp4"
+        candidate = output_dir / f"{stem}_{index}.{extension}"
         index += 1
     return candidate
+
+
+def target_video_bitrate(target_size_mb: float, duration_seconds: float,
+                         audio_bitrate_kbps: int = 192, overhead_ratio: float = 0.04) -> int:
+    if target_size_mb <= 0 or duration_seconds <= 0:
+        raise ValueError("Target size and duration must be positive.")
+    if not 0 <= overhead_ratio < 0.25:
+        raise ValueError("Invalid container overhead ratio.")
+    total_bits_per_second = target_size_mb * 1024 * 1024 * 8 / duration_seconds
+    video_bitrate = int(total_bits_per_second * (1 - overhead_ratio) - audio_bitrate_kbps * 1000)
+    if video_bitrate < 80_000:
+        raise ValueError("Target size is too small for this duration and audio bitrate.")
+    if video_bitrate > 100_000_000:
+        raise ValueError("Target size is unrealistically large for this duration.")
+    return video_bitrate
+
+
+def estimate_output_size_range(input_size: int, source_duration: float, codec: str,
+                               trim_start: float = 0.0, trim_end: float | None = None) -> tuple[int, int]:
+    if input_size <= 0 or source_duration <= 0:
+        raise ValueError("Input size and duration must be positive.")
+    duration = source_duration - trim_start if trim_end is None else trim_end - trim_start
+    if trim_start < 0 or duration <= 0 or duration > source_duration:
+        raise ValueError("Invalid trim range.")
+    ratios = {"h264": (0.45, 0.95), "h265": (0.30, 0.80), "vp9": (0.30, 0.85)}
+    if codec not in ratios:
+        raise ValueError("Unsupported video codec.")
+    low, high = ratios[codec]
+    estimated = input_size * 8 / source_duration * duration / 8
+    return int(estimated * low), int(estimated * high)
 
 
 def build_ffmpeg_command(
     ffmpeg: str, source: Path, destination: Path, settings: EncodeSettings,
 ) -> list[str]:
-    if settings.codec not in {"h264", "h265"}:
+    codecs = {"h264": "libx264", "h265": "libx265", "vp9": "libvpx-vp9"}
+    if settings.codec not in codecs:
         raise ValueError("Unsupported video codec.")
-    if not 0 <= settings.quality <= 51:
-        raise ValueError("CRF must be between 0 and 51.")
+    if not 0 <= settings.quality <= (63 if settings.codec == "vp9" else 51):
+        raise ValueError("Quality value is outside the supported range for this codec.")
     if settings.preset not in {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"}:
         raise ValueError("Unsupported encoder preset.")
-    encoder = "libx264" if settings.codec == "h264" else "libx265"
-    return [
-        ffmpeg, "-hide_banner", "-nostdin", "-y", "-i", str(source),
-        "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
-        "-c:v", encoder, "-preset", settings.preset, "-crf", str(settings.quality),
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", settings.audio_bitrate,
-        "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(destination),
-    ]
+    if settings.container not in {"mp4", "mkv", "mov", "webm", "avi"}:
+        raise ValueError("Unsupported output container.")
+    if settings.container == "webm" and settings.codec != "vp9":
+        raise ValueError("WebM output requires the VP9 codec.")
+    if settings.codec == "vp9" and settings.container != "webm":
+        raise ValueError("VP9 output requires the WebM container.")
+    if settings.trim_start < 0 or (settings.trim_end is not None and settings.trim_end <= settings.trim_start):
+        raise ValueError("Trim end must be greater than trim start.")
+    if settings.target_video_bitrate is not None and settings.target_video_bitrate < 80_000:
+        raise ValueError("Target video bitrate is too low.")
+    audio_codec = "libopus" if settings.container == "webm" else "libmp3lame" if settings.container == "avi" else "aac"
+    command = [ffmpeg, "-hide_banner", "-nostdin", "-y"]
+    if settings.trim_start:
+        command.extend(["-ss", f"{settings.trim_start:.3f}"])
+    command.extend(["-i", str(source)])
+    if settings.trim_end is not None:
+        command.extend(["-t", f"{settings.trim_end - settings.trim_start:.3f}"])
+    command.extend(["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
+                    "-c:v", codecs[settings.codec]])
+    if settings.codec == "vp9":
+        speed = {"ultrafast": "8", "veryfast": "6", "fast": "5", "medium": "4",
+                 "slow": "2", "slower": "1"}.get(settings.preset, "4")
+        command.extend(["-deadline", "good", "-cpu-used", speed])
+    else:
+        command.extend(["-preset", settings.preset])
+    if settings.target_video_bitrate is None and settings.codec == "vp9":
+        command.extend(["-b:v", "0", "-crf", str(settings.quality)])
+    elif settings.target_video_bitrate is None:
+        command.extend(["-crf", str(settings.quality)])
+    else:
+        command.extend(["-b:v", str(settings.target_video_bitrate),
+                        "-maxrate", str(int(settings.target_video_bitrate * 1.15)),
+                        "-bufsize", str(settings.target_video_bitrate * 2)])
+    if settings.codec != "vp9":
+        command.extend(["-pix_fmt", "yuv420p"])
+    command.extend(["-c:a", audio_codec, "-b:a", settings.audio_bitrate])
+    if settings.container in {"mp4", "mov"}:
+        command.extend(["-movflags", "+faststart"])
+    command.extend(["-progress", "pipe:1", "-nostats", str(destination)])
+    return command
+
+
+def build_two_pass_commands(
+    ffmpeg: str, source: Path, destination: Path, settings: EncodeSettings, passlog: Path,
+) -> tuple[list[str], list[str]]:
+    if settings.target_video_bitrate is None:
+        raise ValueError("Two-pass encoding requires a target video bitrate.")
+    codecs = {"h264": "libx264", "h265": "libx265", "vp9": "libvpx-vp9"}
+    if settings.codec not in codecs:
+        raise ValueError("Unsupported video codec.")
+    common = [ffmpeg, "-hide_banner", "-nostdin", "-y"]
+    if settings.trim_start:
+        common.extend(["-ss", f"{settings.trim_start:.3f}"])
+    common.extend(["-i", str(source)])
+    if settings.trim_end is not None:
+        common.extend(["-t", f"{settings.trim_end - settings.trim_start:.3f}"])
+    common.extend(["-map", "0:v:0", "-c:v", codecs[settings.codec],
+                   "-b:v", str(settings.target_video_bitrate),
+                   "-maxrate", str(int(settings.target_video_bitrate * 1.15)),
+                   "-bufsize", str(settings.target_video_bitrate * 2),
+                   "-passlogfile", str(passlog)])
+    if settings.codec == "vp9":
+        speed = {"ultrafast": "8", "veryfast": "6", "fast": "5", "medium": "4",
+                 "slow": "2", "slower": "1"}.get(settings.preset, "4")
+        common.extend(["-deadline", "good", "-cpu-used", speed])
+    else:
+        common.extend(["-preset", settings.preset])
+    if settings.codec != "vp9":
+        common.extend(["-pix_fmt", "yuv420p"])
+    first = common + ["-an", "-pass", "1", "-f", "null", os.devnull]
+    second = build_ffmpeg_command(ffmpeg, source, destination, settings)
+    progress_index = second.index("-progress")
+    second[progress_index:progress_index] = ["-pass", "2", "-passlogfile", str(passlog)]
+    return first, second
 
 
 def format_bytes(value: int) -> str:

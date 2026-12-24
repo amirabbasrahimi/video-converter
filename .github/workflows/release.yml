@@ -1,0 +1,177 @@
+name: Release packages
+
+on:
+  push:
+    tags: ["v0.4.0*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows installer and portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg
+        shell: pwsh
+        run: |
+          choco install ffmpeg --yes --no-progress
+          New-Item -ItemType Directory -Force bin | Out-Null
+          $ffmpeg = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          $ffprobe = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffprobe.exe -Recurse | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) { throw "FFmpeg executables were not found." }
+          Copy-Item $ffmpeg.FullName bin\ffmpeg.exe
+          Copy-Item $ffprobe.FullName bin\ffprobe.exe
+          & bin\ffmpeg.exe -L | Out-File bin\FFmpeg-LICENSE.txt -Encoding utf8
+          & bin\ffmpeg.exe -buildconf | Out-File bin\FFmpeg-BUILD-CONFIG.txt -Encoding utf8
+      - name: Install dependencies
+        run: python -m pip install -e ".[gui,web,build,test]"
+      - name: Lint, test and compile
+        run: |
+          ruff check .
+          python -m unittest discover -s tests -v
+          python -m compileall -q src tests
+      - name: Build portable application
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-binary "bin/ffmpeg.exe;bin" --add-binary "bin/ffprobe.exe;bin" --add-data "bin/FFmpeg-LICENSE.txt;licenses" --add-data "bin/FFmpeg-BUILD-CONFIG.txt;licenses" --collect-all PySide6 --add-data "assets/video-converter.svg;assets" run_gui.py
+          Compress-Archive -Path dist\VideoConverter\* -DestinationPath dist\VideoConverter-Portable-Windows-x64.zip -Force
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          iscc packaging\windows\installer.iss
+      - name: Verify installer and portable package
+        shell: pwsh
+        run: |
+          $installer = "dist-installer\VideoConverter-Setup-0.4.0.exe"
+          $archive = "dist\VideoConverter-Portable-Windows-x64.zip"
+          if (!(Test-Path $installer) -or !(Test-Path $archive)) { throw "Expected release files are missing." }
+          $portable = Join-Path $env:RUNNER_TEMP "VideoConverter-Portable"
+          Expand-Archive -Path $archive -DestinationPath $portable -Force
+          if (!(Test-Path (Join-Path $portable "VideoConverter.exe"))) { throw "Portable executable is missing." }
+          $installDir = Join-Path $env:RUNNER_TEMP "VideoConverter-Installed"
+          $result = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir" -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Silent installer failed with exit code $($result.ExitCode)." }
+          if (!(Test-Path (Join-Path $installDir "VideoConverter.exe"))) { throw "Installed executable is missing." }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-windows
+          path: |
+            dist/VideoConverter-Portable-Windows-x64.zip
+            dist-installer/VideoConverter-Setup-0.4.0.exe
+          if-no-files-found: error
+
+  debian:
+    name: Ubuntu 24.04 Debian package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg dpkg-dev libegl1 libgl1 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+      - name: Install application and build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[gui,build,test]"
+      - name: Lint, test and compile
+        run: |
+          ruff check .
+          python -m unittest discover -s tests -v
+          python -m compileall -q src tests
+      - name: Build Linux desktop application
+        run: |
+          pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --collect-all PySide6 --add-data "assets/video-converter.svg:assets" run_gui.py
+      - name: Build Debian package
+        run: |
+          chmod +x scripts/build-deb.sh
+          ./scripts/build-deb.sh 0.4.0
+          dpkg-deb --info dist/video-converter_0.4.0_amd64.deb
+          dpkg-deb --contents dist/video-converter_0.4.0_amd64.deb
+          sudo apt-get install -y ./dist/video-converter_0.4.0_amd64.deb
+          set +e
+          timeout 8s env QT_QPA_PLATFORM=offscreen video-converter
+          result=$?
+          set -e
+          test "$result" -eq 124
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-debian
+          path: dist/video-converter_0.4.0_amd64.deb
+          if-no-files-found: error
+
+  docker:
+    name: Docker Web build and conversion smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install FFmpeg and Compose
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg curl
+      - name: Validate Compose and build image
+        run: |
+          docker compose -f docker-compose.web.yml config --quiet
+          mkdir -p input output
+          export VIDEO_UID="$(id -u)" VIDEO_GID="$(id -g)"
+          docker compose -f docker-compose.web.yml up --build -d
+      - name: Health and real conversion smoke test
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8765/api/health > health.json; then break; fi
+            sleep 2
+          done
+          python3 -c "import json; d=json.load(open('health.json')); assert d['status']=='ok' and d['containerized'] is True"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 sample.mkv
+          curl --fail --silent --show-error -F "files=@sample.mkv" -F "output_dir=/output" -F 'output_names=["docker-smoke"]' -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mkv" -F "trim_start=0.2" -F "trim_end=1.8" -F "mode=target" -F "target_size_mb=2" http://127.0.0.1:8765/api/jobs > job.json
+          job_id="$(python3 -c "import json; print(json.load(open('job.json'))['id'])")"
+          for attempt in $(seq 1 120); do
+            curl --fail --silent "http://127.0.0.1:8765/api/jobs/$job_id" > result.json
+            status="$(python3 -c "import json; print(json.load(open('result.json'))['status'])")"
+            if [[ "$status" == "completed" ]]; then break; fi
+            if [[ "$status" == "failed" || "$status" == "completed_with_errors" ]]; then cat result.json; exit 1; fi
+            sleep 1
+          done
+          test -s output/docker-smoke.mkv
+          curl --fail --silent http://127.0.0.1:8765/api/logs > logs.json
+      - name: Stop Docker service
+        if: always()
+        run: docker compose -f docker-compose.web.yml down --volumes
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, debian, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: VideoConverter ${{ github.ref_name }}
+          body_path: docs/RELEASE_NOTES_v0.4.0.md
+          generate_release_notes: true
+          append_body: true
+          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
+          files: release-assets/*

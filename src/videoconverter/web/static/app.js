@@ -31,12 +31,14 @@ function notify(message, error = false) {
 function setBusy(busy) {
   state.busy = busy;
   $("start-conversion").disabled = busy || state.files.length === 0 || !$("output-dir").value.trim();
-  ["codec", "preset", "quality", "browse-folder", "file-input", "choose-files", "clear-queue", "output-dir"].forEach((id) => { $(id).disabled = busy; });
+  ["codec", "container", "preset", "quality", "mode", "target-size", "trim-start", "trim-end", "browse-folder", "file-input", "choose-files", "clear-queue", "output-dir"].forEach((id) => { $(id).disabled = busy; });
   document.querySelectorAll(".name-input, .remove-file").forEach((el) => { el.disabled = busy; });
 }
 function updateQualityLabel() {
   const value = Number($("quality").value);
-  const label = value <= 20 ? "Higher quality" : value <= 25 ? "Balanced" : "Smaller files";
+  const label = $("codec").value === "vp9"
+    ? value <= 28 ? "Higher quality" : value <= 38 ? "Balanced" : "Smaller files"
+    : value <= 20 ? "Higher quality" : value <= 25 ? "Balanced" : "Smaller files";
   $("quality-value").textContent = value + " · " + label;
 }
 function addFiles(fileList) {
@@ -103,7 +105,9 @@ function showProgress() {
 }
 function renderProgress(job) {
   showProgress();
-  $("progress-message").textContent = job.message || "Working…";
+  const elapsed = Math.round(job.elapsed_seconds || 0);
+  const eta = job.eta_seconds == null ? "" : " · ETA " + Math.ceil(job.eta_seconds) + "s";
+  $("progress-message").textContent = (job.message || "Working…") + " · Elapsed " + elapsed + "s" + eta;
   $("overall-percent").textContent = (job.progress || 0) + "%";
   $("overall-bar").style.width = (job.progress || 0) + "%";
   const list = $("progress-files"); list.replaceChildren();
@@ -116,6 +120,15 @@ function renderProgress(job) {
     const fill = document.createElement("div"); fill.className = "mini-fill";
     fill.style.width = (item.status === "completed" ? 100 : item.progress || 0) + "%";
     track.append(fill); row.append(label, percent, track);
+    const details = [];
+    if (item.estimated_size_min && item.estimated_size_max) details.push("Approx. estimate " + formatBytes(item.estimated_size_min) + "–" + formatBytes(item.estimated_size_max));
+    if (item.output_size) details.push("Output " + formatBytes(item.output_size));
+    if (item.target_size_deviation_percent != null) details.push("Target deviation " + item.target_size_deviation_percent + "%");
+    if (item.fps) details.push(item.fps + " fps");
+    if (item.speed) details.push(item.speed);
+    if (item.elapsed_seconds) details.push("Elapsed " + Math.round(item.elapsed_seconds) + "s");
+    if (details.length) { const meta = document.createElement("div"); meta.className = "file-subtitle"; meta.textContent = details.join(" · "); row.append(meta); }
+    if (item.target_warning) { const warning = document.createElement("div"); warning.className = "file-subtitle"; warning.textContent = item.target_warning; row.append(warning); }
     if (item.error) { const error = document.createElement("div"); error.className = "file-subtitle"; error.textContent = item.error; row.append(error); }
     list.append(row);
   });
@@ -161,7 +174,14 @@ function startUpload() {
   state.files.forEach((item) => form.append("files", item.file, item.file.name));
   form.append("output_names", JSON.stringify(state.files.map((item) => item.outputName)));
   form.append("output_dir", $("output-dir").value.trim());
-  form.append("codec", $("codec").value); form.append("quality", $("quality").value); form.append("preset", $("preset").value);
+  form.append("codec", $("codec").value);
+  form.append("container", $("container").value);
+  form.append("quality", $("quality").value);
+  form.append("preset", $("preset").value);
+  form.append("mode", $("mode").value);
+  form.append("trim_start", $("trim-start").value || "0");
+  if ($("trim-end").value.trim()) form.append("trim_end", $("trim-end").value);
+  if ($("mode").value === "target") form.append("target_size_mb", $("target-size").value);
   const xhr = new XMLHttpRequest(); xhr.open("POST", "/api/jobs");
   setBusy(true); showProgress();
   $("progress-title").textContent = "Preparing videos";
@@ -249,6 +269,14 @@ async function openOutputFolder() {
     await api("/api/open-output", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: $("output-dir").value.trim() }) });
   } catch (error) { notify(error.message, true); }
 }
+async function refreshLogs() {
+  try {
+    const result = await api("/api/logs");
+    $("logs-content").textContent = result.lines.length ? result.lines.join("\n") : "No log entries yet.";
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
 function initEvents() {
   const fileInput = $("file-input");
   $("choose-files").addEventListener("click", () => fileInput.click());
@@ -278,13 +306,32 @@ function initEvents() {
   $("root-list").addEventListener("change", (event) => loadDirectory(event.target.value).catch((error) => notify(error.message, true)));
   $("select-folder").addEventListener("click", () => { $("output-dir").value = state.currentFolder; $("folder-dialog").close(); setBusy(state.busy || Boolean(state.jobId)); });
   $("quality").addEventListener("input", updateQualityLabel);
-  $("codec").addEventListener("change", () => { $("quality").value = $("codec").value === "h265" ? "28" : "23"; updateQualityLabel(); });
+  $("container").addEventListener("change", () => {
+    if ($("container").value === "webm") $("codec").value = "vp9";
+    else if ($("codec").value === "vp9") $("codec").value = "h264";
+    $("codec").dispatchEvent(new Event("change"));
+  });
+  $("codec").addEventListener("change", () => {
+    if ($("codec").value === "vp9") $("container").value = "webm";
+    else if ($("container").value === "webm") $("container").value = "mp4";
+    $("quality").max = $("codec").value === "vp9" ? "63" : "30";
+    $("quality").min = $("codec").value === "vp9" ? "0" : "18";
+    $("quality").value = $("codec").value === "h265" ? "28" : $("codec").value === "vp9" ? "32" : "23";
+    updateQualityLabel();
+  });
+  $("mode").addEventListener("change", () => {
+    const target = $("mode").value === "target";
+    $("target-size-field").classList.toggle("hidden", !target);
+    $("quality-field").classList.toggle("hidden", target);
+  });
+  $("refresh-logs").addEventListener("click", refreshLogs);
   $("start-conversion").addEventListener("click", startUpload);
   $("cancel-job").addEventListener("click", cancelJob);
   $("open-output").addEventListener("click", openOutputFolder);
 }
 async function initialize() {
   initEvents(); updateQualityLabel();
+  $("mode").dispatchEvent(new Event("change"));
   try {
     const health = await api("/api/health");
     $("version").textContent = "v" + health.version;

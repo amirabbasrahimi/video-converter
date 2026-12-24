@@ -105,7 +105,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .video-chip { display: grid; place-items: center; width: 29px; height: 29px; flex: 0 0 29px; border-radius: 8px; color: #bcb2ff; background: #2a2742; font-size: 12px; }
 .file-title { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .file-subtitle { margin-top: 2px; color: #81899b; font-size: 10px; }
-.name-input, .path-field input, select {
+.name-input, .path-field input, input[type="number"], select {
   width: 100%; min-width: 0; padding: 10px 11px; color: var(--text);
   border: 1px solid #383d4d; border-radius: 9px; background: #141620; outline: none;
 }
@@ -205,3 +205,10 @@ footer { display: flex; justify-content: space-between; gap: 15px; padding: 17px
   footer { flex-direction: column; }
   .local-pill { font-size: 9px; }
 }
+
+.logs-panel { margin-top: 16px; }
+.logs-panel summary { cursor: pointer; color: #c8cbd5; font-size: 12px; font-weight: 600; }
+.logs-actions { display: flex; gap: 9px; margin-top: 14px; }
+.logs-content { max-height: 260px; overflow: auto; margin: 12px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #141620; color: #aeb8c6; font: 10px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logs-actions a { display: inline-flex; align-items: center; text-decoration: none; }
+input[type="number"]:focus { border-color: #796bfa; box-shadow: 0 0 0 3px rgba(121,107,250,.12); }

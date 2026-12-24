@@ -1,9 +1,7 @@
-name: Windows packages
+name: Windows package validation
 
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
 
 permissions:
   contents: read
@@ -23,29 +21,28 @@ jobs:
           New-Item -ItemType Directory -Force bin | Out-Null
           $ffmpeg = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
           $ffprobe = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffprobe.exe -Recurse | Select-Object -First 1
-          if (-not $ffmpeg -or -not $ffprobe) { throw "FFmpeg executables were not found in the installed package." }
+          if (-not $ffmpeg -or -not $ffprobe) { throw "FFmpeg executables were not found." }
           Copy-Item $ffmpeg.FullName bin\ffmpeg.exe
           Copy-Item $ffprobe.FullName bin\ffprobe.exe
-      - name: Install build dependencies
+          & bin\ffmpeg.exe -L | Out-File bin\FFmpeg-LICENSE.txt -Encoding utf8
+          & bin\ffmpeg.exe -buildconf | Out-File bin\FFmpeg-BUILD-CONFIG.txt -Encoding utf8
+      - name: Install dependencies
         run: python -m pip install -e ".[gui,web,build,test]"
       - name: Lint and test
         run: |
           ruff check .
           python -m unittest discover -s tests -v
-      - name: Build standalone app
+      - name: Build portable and installer
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-binary "bin/ffmpeg.exe;bin" --add-binary "bin/ffprobe.exe;bin" --collect-all PySide6 --add-data "assets/video-converter.svg;assets" run_gui.py
+          pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-binary "bin/ffmpeg.exe;bin" --add-binary "bin/ffprobe.exe;bin" --add-data "bin/FFmpeg-LICENSE.txt;licenses" --add-data "bin/FFmpeg-BUILD-CONFIG.txt;licenses" --collect-all PySide6 --add-data "assets/video-converter.svg;assets" run_gui.py
           Compress-Archive -Path dist\VideoConverter\* -DestinationPath dist\VideoConverter-Portable-Windows-x64.zip -Force
-      - name: Build installer
-        shell: pwsh
-        run: |
           choco install innosetup --yes --no-progress
           iscc packaging\windows\installer.iss
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v6
         with:
           name: VideoConverter-Windows-x64
           path: |
             dist/VideoConverter-Portable-Windows-x64.zip
-            dist-installer/*.exe
+            dist-installer/VideoConverter-Setup-0.4.0.exe
+          if-no-files-found: error

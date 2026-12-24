@@ -21,23 +21,9 @@
     </header>
 
     <main>
-      <section class="intro">
-        <div>
-          <div class="eyebrow">YOUR MEDIA. YOUR MACHINE.</div>
-          <h1>Video compression,<br><span>without the upload.</span></h1>
-          <p>Convert videos locally with FFmpeg. Your files stay on this computer.</p>
-        </div>
-        <div class="intro-art" aria-hidden="true">
-          <div class="art-ring ring-one"></div>
-          <div class="art-ring ring-two"></div>
-          <div class="art-play">▶</div>
-        </div>
-      </section>
-
-      <section class="panel queue-panel">
+            <section class="panel queue-panel">
         <div class="section-heading">
           <div>
-            <div class="eyebrow">STEP 01</div>
             <h2>Input videos</h2>
             <p class="muted">Add files or drop them anywhere in this area.</p>
           </div>
@@ -69,7 +55,6 @@
       <section class="panel destination-panel">
         <div class="section-heading compact">
           <div>
-            <div class="eyebrow">STEP 02</div>
             <h2>Output destination</h2>
           </div>
         </div>
@@ -86,16 +71,26 @@
       <section class="panel settings-panel">
         <div class="section-heading compact">
           <div>
-            <div class="eyebrow">STEP 03</div>
             <h2>Compression settings</h2>
           </div>
         </div>
         <div class="settings-grid">
           <label class="field">
+            <span class="field-label">OUTPUT FORMAT</span>
+            <select id="container">
+              <option value="mp4" selected>MP4</option>
+              <option value="mkv">MKV</option>
+              <option value="mov">MOV</option>
+              <option value="avi">AVI</option>
+              <option value="webm">WebM · VP9</option>
+            </select>
+          </label>
+          <label class="field">
             <span class="field-label">VIDEO CODEC</span>
             <select id="codec">
-              <option value="h264">H.264 · Best compatibility</option>
-              <option value="h265">H.265 / HEVC · Smaller files</option>
+              <option value="h264">H.264 · Compatibility</option>
+              <option value="h265">H.265 / HEVC</option>
+              <option value="vp9">VP9 · WebM</option>
             </select>
           </label>
           <label class="field">
@@ -109,7 +104,26 @@
               <option value="slower">Slower</option>
             </select>
           </label>
-          <div class="field quality-field">
+          <label class="field">
+            <span class="field-label">OUTPUT MODE</span>
+            <select id="mode">
+              <option value="quality" selected>Quality (CRF)</option>
+              <option value="target">Target file size (two-pass)</option>
+            </select>
+          </label>
+          <label id="target-size-field" class="field hidden">
+            <span class="field-label">TARGET SIZE PER VIDEO (MB)</span>
+            <input id="target-size" type="number" min="1" max="100000" step="1" value="100">
+          </label>
+          <label class="field">
+            <span class="field-label">TRIM START (SECONDS)</span>
+            <input id="trim-start" type="number" min="0" step="0.1" value="0">
+          </label>
+          <label class="field">
+            <span class="field-label">TRIM END (SECONDS, OPTIONAL)</span>
+            <input id="trim-end" type="number" min="0" step="0.1" placeholder="End of video">
+          </label>
+          <div class="field quality-field" id="quality-field">
             <div class="quality-heading">
               <label class="field-label" for="quality">QUALITY (CRF)</label>
               <output id="quality-value" for="quality">23 · Balanced</output>
@@ -118,7 +132,7 @@
             <div class="range-ends"><span>Higher quality</span><span>Smaller file</span></div>
           </div>
         </div>
-        <div class="settings-note"><span class="info-dot">i</span> Lower CRF means higher quality and larger files. Starting points: H.264 23 · H.265 28.</div>
+        <div class="settings-note"><span class="info-dot">i</span> CRF controls visual quality. Target-size mode uses two-pass encoding; actual size can vary slightly.</div>
       </section>
 
       <section id="progress-panel" class="panel progress-panel hidden" aria-live="polite">
@@ -137,6 +151,15 @@
           <button id="open-output" class="secondary-button" type="button">Open output folder</button>
         </div>
       </section>
+
+      <details class="panel logs-panel">
+        <summary>Logs & monitoring</summary>
+        <div class="logs-actions">
+          <button id="refresh-logs" class="secondary-button" type="button">Refresh logs</button>
+          <a class="secondary-button" href="/api/logs/download">Export log</a>
+        </div>
+        <pre id="logs-content" class="logs-content">Logs are stored locally on this device.</pre>
+      </details>
 
       <div class="start-row">
         <div class="start-caption"><span class="shield">⌑</span><span>Private by design. Nothing leaves your computer.</span></div>

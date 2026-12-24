@@ -57,22 +57,32 @@ The container runs as non-root, uses a read-only root filesystem, drops Linux ca
 ## Docker — Headless CLI
 
 ~~~bash
-docker build --target cli -t video-converter:0.3.0-dev .
+docker build --target cli -t video-converter:0.4.0 .
 mkdir -p input output
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$PWD/input:/input:ro" -v "$PWD/output:/output" \
-  video-converter:0.3.0-dev --input /input/video.mkv --output-dir /output --codec h264 --quality 23
+  video-converter:0.4.0 --input /input/video.mkv --output-dir /output --codec h264 --quality 23
+~~~
+
+## Ubuntu 24.04 — Debian package (.deb)
+
+Download `video-converter_0.4.0_amd64.deb` from GitHub Releases and install it with:
+
+~~~bash
+sudo apt install ./video-converter_0.4.0_amd64.deb
+~~~
+
+The package includes the native desktop application. FFmpeg and required Qt/system libraries are installed through declared package dependencies. Launch **VideoConverter** from the application menu or run `video-converter`.
+
+To remove it:
+
+~~~bash
+sudo apt remove video-converter
 ~~~
 
 ## Windows — Installer and Portable
 
-Windows packages are built by the Windows packages GitHub Actions workflow. Until a public release exists:
-
-1. Open the repository on GitHub.
-2. Select Actions → Windows packages.
-3. Open the latest successful run.
-4. Download the VideoConverter-Windows-x64 artifact.
-5. Extract it. Run the Setup EXE to install, or extract the Portable ZIP and launch VideoConverter.exe.
+Windows packages are published on the GitHub Releases page. Download `VideoConverter-Setup-0.4.0.exe` for the installer, or extract `VideoConverter-Portable-Windows-x64.zip` and launch `VideoConverter.exe`.
 
 The installer adds Start Menu shortcuts and optional desktop shortcuts. The portable ZIP does not require installation. Verify downloaded artifacts and review release notes before use.
 
@@ -86,7 +96,7 @@ The installer adds Start Menu shortcuts and optional desktop shortcuts. The port
 6. Start compression and monitor per-file progress.
 7. Check the output before deleting the original.
 
-Current v0.3 behavior: output is MP4. CRF controls quality, not an exact output size. Advanced output format, trim, target size and monitoring are planned for v0.4.0.
+CRF mode targets visual quality rather than an exact file size. Target-size mode reports feasibility and actual output size; exact byte-for-byte size cannot be guaranteed.
 
 ## Troubleshooting
 

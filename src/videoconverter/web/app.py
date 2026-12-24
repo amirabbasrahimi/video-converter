@@ -9,8 +9,11 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 import webbrowser
+from dataclasses import replace
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -24,12 +27,25 @@ from ..core import (
     VIDEO_EXTENSIONS,
     EncodeSettings,
     build_ffmpeg_command,
+    build_two_pass_commands,
+    estimate_output_size_range,
     find_binary,
     output_path_for,
     probe_duration,
+    target_video_bitrate,
 )
 
 logger = logging.getLogger("videoconverter.web")
+LOG_DIR = Path(os.environ.get(
+    "VIDEO_CONVERTER_LOG_DIR",
+    Path.home() / ".local" / "share" / "video-converter" / "logs",
+)).expanduser()
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+if not logger.handlers:
+    handler = RotatingFileHandler(LOG_DIR / "application.log", maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
 STATIC_DIR = Path(__file__).parent / "static"
 JOB_ROOT = Path(os.environ.get(
     "VIDEO_CONVERTER_WEB_JOB_DIR",
@@ -115,6 +131,13 @@ def public_job(job: dict) -> dict:
         {key: value for key, value in item.items() if key != "source"}
         for item in job["files"]
     ]
+    if job.get("started_at"):
+        elapsed = time.monotonic() - job["started_at"]
+        result["elapsed_seconds"] = round(elapsed, 1)
+        if job.get("progress", 0) >= 5 and job.get("progress", 0) < 100:
+            result["eta_seconds"] = round(elapsed * (100 - job["progress"]) / job["progress"], 1)
+        else:
+            result["eta_seconds"] = None
     return result
 
 
@@ -161,6 +184,26 @@ async def health():
     return {"status": "ok", "version": __version__, "local_only": True, "containerized": containerized}
 
 
+@app.get("/api/logs")
+async def read_logs():
+    log_path = LOG_DIR / "application.log"
+    if not log_path.is_file():
+        return {"lines": []}
+    try:
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+    except OSError as exc:
+        raise HTTPException(500, "Could not read the local application log.") from exc
+    return {"lines": lines}
+
+
+@app.get("/api/logs/download")
+async def download_logs():
+    log_path = LOG_DIR / "application.log"
+    if not log_path.is_file():
+        raise HTTPException(404, "No application log is available yet.")
+    return FileResponse(log_path, filename="video-converter.log", media_type="text/plain")
+
+
 @app.get("/api/directories")
 async def browse_directories(path: str | None = None):
     roots = allowed_roots()
@@ -205,6 +248,11 @@ async def create_job(
     codec: str = Form("h264"),
     quality: int = Form(23),
     preset: str = Form("medium"),
+    container: str = Form("mp4"),
+    trim_start: float = Form(0),
+    trim_end: float | None = Form(None),
+    mode: str = Form("quality"),
+    target_size_mb: float | None = Form(None),
 ):
     if not files:
         raise HTTPException(400, "Add at least one video.")
@@ -212,8 +260,15 @@ async def create_job(
         raise HTTPException(413, f"A single queue can contain at most {MAX_FILES_PER_JOB} videos.")
     try:
         destination = validate_output_directory(output_dir)
-        settings = EncodeSettings(codec=codec, quality=quality, preset=preset)
-        build_ffmpeg_command("ffmpeg", Path("input.mp4"), Path("output.mp4"), settings)
+        settings = EncodeSettings(
+            codec=codec, quality=quality, preset=preset, container=container,
+            trim_start=trim_start, trim_end=trim_end,
+        )
+        if mode not in {"quality", "target"}:
+            raise ValueError("Choose quality or target-size mode.")
+        if mode == "target" and (target_size_mb is None or target_size_mb <= 0):
+            raise ValueError("Enter a positive target output size in MB.")
+        build_ffmpeg_command("ffmpeg", Path("input.mp4"), Path("output." + container), settings)
         names = json.loads(output_names)
         if not isinstance(names, list) or len(names) != len(files):
             raise ValueError("The output filename list does not match the uploaded videos.")
@@ -287,6 +342,11 @@ async def create_job(
         "work_dir": str(work_dir),
         "output_dir": str(destination),
         "cancel_requested": False,
+        "mode": mode,
+        "target_size_mb": target_size_mb,
+        "started_at": None,
+        "elapsed_seconds": 0,
+        "eta_seconds": None,
     }
     TASKS[job_id] = asyncio.create_task(run_job(job_id, destination, settings))
     return public_job(JOBS[job_id])
@@ -299,6 +359,8 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
         ffmpeg = find_binary("ffmpeg")
         ffprobe = find_binary("ffprobe")
         job["status"] = "converting"
+        job["started_at"] = time.monotonic()
+        logger.info("Job %s started with %d file(s)", job_id, len(job["files"]))
         for index, item in enumerate(job["files"]):
             if job["cancel_requested"]:
                 item["status"] = "cancelled"
@@ -306,66 +368,109 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
             source = Path(item["source"])
             temporary: Path | None = None
             try:
-                duration = await asyncio.to_thread(probe_duration, source, ffprobe)
-                if job["cancel_requested"]:
-                    item["status"] = "cancelled"
-                    continue
-                destination = output_path_for(source, output_dir, item["output_name"], reserved)
+                source_duration = await asyncio.to_thread(probe_duration, source, ffprobe)
+                trim_end = settings.trim_end if settings.trim_end is not None else source_duration
+                if settings.trim_start >= source_duration or trim_end > source_duration:
+                    raise ValueError("Trim range exceeds the source video duration.")
+                duration = trim_end - settings.trim_start
+                if duration <= 0:
+                    raise ValueError("Trim end must be greater than trim start.")
+                low, high = estimate_output_size_range(
+                    item["input_size"], source_duration, settings.codec,
+                    settings.trim_start, trim_end,
+                )
+                item["estimated_size_min"] = low
+                item["estimated_size_max"] = high
+                job_settings = settings
+                if job["mode"] == "target":
+                    bitrate = target_video_bitrate(job["target_size_mb"], duration)
+                    job_settings = replace(settings, target_video_bitrate=bitrate)
+                    item["target_video_bitrate"] = bitrate
+                destination = output_path_for(
+                    source, output_dir, item["output_name"], reserved, extension=settings.container,
+                )
                 reserved.add(destination.resolve())
-                temporary = destination.with_name(f".{destination.stem}.{job_id[:8]}.partial.mp4")
+                temporary = destination.with_name(f".{destination.stem}.{job_id[:8]}.partial.{settings.container}")
                 item["status"] = "converting"
                 item["output_name_final"] = destination.name
+                item["started_at"] = time.monotonic()
+                item["elapsed_seconds"] = 0
                 job["message"] = f"Converting {index + 1}/{len(job['files'])}: {destination.name}"
-                command = build_ffmpeg_command(ffmpeg, source, temporary, settings)
+                if job["mode"] == "target":
+                    commands = build_two_pass_commands(
+                        ffmpeg, source, temporary, job_settings, Path(job["work_dir"]) / f"pass-{index}",
+                    )
+                else:
+                    commands = (build_ffmpeg_command(ffmpeg, source, temporary, job_settings),)
                 before = source.stat().st_size
-                process = await asyncio.create_subprocess_exec(
-                    *command,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                )
-                PROCESSES[job_id] = process
                 messages: list[str] = []
-                assert process.stdout is not None
-                while line := await process.stdout.readline():
-                    if job["cancel_requested"] and process.returncode is None:
-                        try:
-                            process.terminate()
-                        except ProcessLookupError:
-                            pass
-                    decoded = line.decode("utf-8", errors="replace").strip()
-                    if "=" not in decoded:
-                        if decoded:
-                            messages = (messages + [decoded])[-8:]
-                        continue
-                    key, value = decoded.split("=", 1)
-                    if key == "out_time_us":
-                        try:
-                            seconds = int(value) / 1_000_000
-                            item["progress"] = min(100, round(seconds / duration * 100))
-                            job["progress"] = round(
-                                (index * 100 + item["progress"]) / len(job["files"])
-                            )
-                        except (ValueError, ZeroDivisionError):
-                            pass
-                return_code = await process.wait()
-                PROCESSES.pop(job_id, None)
+                for pass_index, command in enumerate(commands):
+                    process = await asyncio.create_subprocess_exec(
+                        *command,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                    )
+                    PROCESSES[job_id] = process
+                    assert process.stdout is not None
+                    while line := await process.stdout.readline():
+                        if job["cancel_requested"] and process.returncode is None:
+                            try:
+                                process.terminate()
+                            except ProcessLookupError:
+                                pass
+                        decoded = line.decode("utf-8", errors="replace").strip()
+                        if "=" not in decoded:
+                            if decoded:
+                                messages = (messages + [decoded])[-8:]
+                            continue
+                        key, value = decoded.split("=", 1)
+                        if key == "out_time_us":
+                            try:
+                                seconds = int(value) / 1_000_000
+                                fraction = min(1.0, seconds / duration)
+                                item["progress"] = round(((pass_index + fraction) / len(commands)) * 100)
+                                job["progress"] = round(
+                                    (index * 100 + item["progress"]) / len(job["files"])
+                                )
+                            except (ValueError, ZeroDivisionError):
+                                pass
+                        elif key == "fps":
+                            item["fps"] = value
+                        elif key == "speed":
+                            item["speed"] = value
+                    return_code = await process.wait()
+                    PROCESSES.pop(job_id, None)
+                    if job["cancel_requested"]:
+                        item["status"] = "cancelled"
+                        break
+                    if return_code:
+                        detail = "\n".join(messages[-4:])
+                        raise RuntimeError(f"FFmpeg pass {pass_index + 1} exited with code {return_code}. {detail}".strip())
                 if job["cancel_requested"]:
-                    item["status"] = "cancelled"
                     if temporary.exists():
                         temporary.unlink()
                     continue
-                if return_code:
-                    detail = "\n".join(messages[-4:])
-                    raise RuntimeError(f"FFmpeg exited with code {return_code}. {detail}".strip())
                 if not temporary.is_file() or temporary.stat().st_size == 0:
-                    raise RuntimeError("FFmpeg did not produce a valid MP4 file.")
+                    raise RuntimeError("FFmpeg did not produce a valid output file.")
                 after = temporary.stat().st_size
+                if job["mode"] == "target":
+                    target_bytes = int(job["target_size_mb"] * 1024 * 1024)
+                    deviation = round((after - target_bytes) / target_bytes * 100, 1)
+                    item["target_size_deviation_percent"] = deviation
+                    if abs(deviation) > 10:
+                        item["target_warning"] = (
+                            f"Actual size differs from target by {abs(deviation):.1f}%; "
+                            "this source may not reach the requested size at acceptable quality."
+                        )
+                        logger.warning("Job %s target-size deviation for %s: %.1f%%",
+                                       job_id, item["input_name"], deviation)
                 temporary.replace(destination)
                 item["status"] = "completed"
                 item["progress"] = 100
                 item["output_size"] = after
                 item["saved_percent"] = round((1 - after / before) * 100, 1) if before else 0
                 job["progress"] = round((index + 1) / len(job["files"]) * 100)
+                logger.info("Job %s converted %s (%d bytes)", job_id, item["input_name"], after)
             except Exception as exc:
                 if temporary and temporary.exists():
                     temporary.unlink()
@@ -377,7 +482,8 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
                     logger.exception("Conversion failed for %s", item["input_name"])
             finally:
                 PROCESSES.pop(job_id, None)
-
+                if item.get("started_at"):
+                    item["elapsed_seconds"] = round(time.monotonic() - item["started_at"], 1)
         statuses = [item["status"] for item in job["files"]]
         if job["cancel_requested"]:
             job["status"] = "cancelled"
@@ -395,6 +501,8 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
         job["message"] = str(exc)[:1500]
         logger.exception("Conversion job %s failed", job_id)
     finally:
+        if job.get("started_at"):
+            job["elapsed_seconds"] = round(time.monotonic() - job["started_at"], 1)
         PROCESSES.pop(job_id, None)
         TASKS.pop(job_id, None)
         shutil.rmtree(job["work_dir"], ignore_errors=True)
