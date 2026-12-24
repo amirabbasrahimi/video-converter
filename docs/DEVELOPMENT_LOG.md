@@ -158,3 +158,9 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Built the VideoConverter 0.3.0 wheel locally using system Python with no dependency downloads; verified that web/app.py and all frontend static assets (index.html, app.js, styles.css) are included in the wheel.
 - Core FFmpeg unit tests rerun locally: 8/8 passed.
 - CI YAML files parsed successfully; install scripts passed bash -n; JavaScript passed node --check.
+
+
+### Git completion
+- Local commit created: ecb3c8a (feat: add local web interface and fix Linux installer).
+- Branch main is one commit ahead of origin/main. No remote push or public release was performed.
+- Runtime verification remains pending until FastAPI/Uvicorn/python-multipart are installed on the host.

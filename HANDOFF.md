@@ -79,3 +79,7 @@ The corrected script now expands BASH_SOURCE, PYTHON_BIN, XDG_DATA_HOME and HOME
 3. Run unittest discovery and Ruff once dependencies are installed; fix any issues.
 4. After local runtime/API tests pass, obtain approval before pushing the public repository.
 5. Build and test Windows v0.3 artifacts; then continue macOS packaging/signing work.
+
+## Git revision
+
+Local commit: ecb3c8a — feat: add local web interface and fix Linux installer. The commit is on main and has not been pushed to origin.
