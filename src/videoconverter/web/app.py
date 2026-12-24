@@ -8,6 +8,7 @@ import math
 import os
 import platform
 import shutil
+import string
 import subprocess
 import tempfile
 import time
@@ -139,7 +140,6 @@ def output_roots() -> list[Path]:
             if value.strip()
         ]
     elif os.name == "nt":
-        import string
         candidates = [Path(letter + ":\\") for letter in string.ascii_uppercase]
     else:
         # Native local mode may browse the complete filesystem. Selection and
@@ -448,7 +448,7 @@ async def create_job(
             normalized_ranges = []
             for selection in parsed_ranges:
                 if not isinstance(selection, dict):
-                    raise ValueError("Each trim selection must contain start and end values.")
+                    raise TypeError("Each trim selection must contain start and end values.")
                 try:
                     start_value = float(selection.get("start", 0))
                     end_raw = selection.get("end")
