@@ -208,3 +208,19 @@ The user supplied a screenshot showing one successful local conversion: MKV 214 
 - Corrected Docker Web app remains running at http://127.0.0.1:8765.
 - Full report: `docs/SESSION_2026-12-25_CROSS_PLATFORM_RELEASE_PREP.md`.
 - Next gate: commit and push feature branch, open PR, run PR CI and release workflow_dispatch on branch (builds artifacts without publishing), resolve all failures, merge, then tag `v0.4.0` to publish the complete release. No final release/tag has been created.
+
+
+## GitHub validation update — 2026-12-25
+
+- Branch pushed: `feat/v0.4.0-cross-platform-release`.
+- Pull Request: [#5 — Prepare VideoConverter v0.4.0 cross-platform release](https://github.com/amirabbasrahimi/video-converter/pull/5).
+- Commits on branch: `0ce8817` (release preparation), `f2cb37c` (first CI lint fixes), `e64868a` (final import formatting).
+- PR CI run `51688938339`: **passed**.
+- Manual release workflow-dispatch run `51688961892` (no publish because this is a branch, not a tag):
+  - Ubuntu 24.04 .deb build, install and trimmed conversion smoke: passed.
+  - Windows x64 PyInstaller launcher, FFmpeg conversion smoke, installer and portable ZIP build: passed.
+  - macOS arm64 app build, icon, FFmpeg conversion smoke, DMG and ZIP: passed.
+  - Docker build and real conversion smoke: passed.
+  - macOS x86_64 was still installing Homebrew FFmpeg/librsvg at last successful status query; its build/smoke remained pending.
+- A subsequent GitHub API poll failed because the local network proxy refused connections. This is a polling/access interruption, not evidence that the remote job failed. Resume checking run `51688961892` before merging.
+- Do not merge PR #5, create tag `v0.4.0`, or publish until macOS x86_64 also passes. The PR CI itself is green.
