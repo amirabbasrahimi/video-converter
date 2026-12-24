@@ -6,7 +6,7 @@ A cross-platform video compressor powered by FFmpeg. Version 0.4 adds configurab
 
 - Web: convert FFmpeg-supported inputs to MP4, MKV, MOV, AVI or WebM (with VP9).
 - Web: H.264, H.265/HEVC and VP9 encoding, with codec/container compatibility checks.
-- Web: adjustable CRF quality, two-pass target-size mode, trim controls and elapsed-time/ETA telemetry.
+- Web: per-video visual trim editor with an in-browser player and independent start/end timeline handles, plus adjustable CRF quality, two-pass target-size mode and elapsed-time/ETA telemetry.
 - Batch queue with per-file editable output names.
 - Drag-and-drop video files and add all videos from a selected folder.
 - Native OS file and folder dialogs, including system Places, bookmarks and mounted drives.
@@ -59,7 +59,7 @@ Launch **VideoConverter Web** from the desktop application menu, or run:
 ./run-web.sh
 ~~~
 
-The default address is http://127.0.0.1:8765. Keep the terminal window open while converting; press Ctrl+C there to stop the service. On Windows or macOS, install the web extra with python -m pip install -e ".[web]" and launch with python -m videoconverter --web. The web edition can also run without the desktop PySide6 dependency. You can choose videos with the browser file picker or drag them into the queue. Choose an existing output folder using **Browse folders**. The browser cannot directly expose arbitrary local filesystem paths, so the app provides a local folder browser restricted to your home directory and mounted data/media locations.
+The default address is http://127.0.0.1:8765. Keep the terminal window open while converting; press Ctrl+C there to stop the service. On Windows or macOS, install the web extra with python -m pip install -e ".[web]" and launch with python -m videoconverter --web. The web edition can also run without the desktop PySide6 dependency. You can choose videos with the browser file picker or drag them into the queue. Choose an existing writable output folder using **Browse folders**. In Docker mode, the picker is restricted to writable host folders mounted under `/output`; create subfolders inside `output/` before selecting them. The browser cannot directly expose arbitrary local filesystem paths, so the app provides a local folder browser restricted to your home directory and mounted data/media locations.
 
 For a custom port:
 ~~~bash
@@ -79,12 +79,12 @@ Docker is optional and useful for reproducible headless conversion, automation, 
 ### Docker Web edition
 
 ~~~bash
-mkdir -p input output
+mkdir -p input output logs
 export VIDEO_UID="$(id -u)" VIDEO_GID="$(id -g)"
 docker compose -f docker-compose.web.yml up --build -d
 ~~~
 
-Open http://127.0.0.1:8765. Add videos through the browser or place them in input. Choose /output as the destination; converted files appear in output.
+Open http://127.0.0.1:8765. Add videos through the browser or place them in input. Use **Trim** beside each queued video for player-based visual trimming. The Docker folder picker exposes writable mounted output locations (by default `/output`); converted files appear in `output/`, and persistent diagnostics are stored in `logs/`.
 
 Stop with:
 

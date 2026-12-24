@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 import platform
 import shutil
@@ -19,9 +20,9 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..core import (
@@ -43,10 +44,23 @@ LOG_DIR = Path(os.environ.get(
 )).expanduser()
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 if not logger.handlers:
-    handler = RotatingFileHandler(LOG_DIR / "application.log", maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    logger.addHandler(handler)
+    formatter = logging.Formatter(
+        "%(asctime)s %(levelname)s %(name)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    file_handler = RotatingFileHandler(
+        LOG_DIR / "application.log",
+        maxBytes=2 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8",
+    )
+    file_handler.setFormatter(formatter)
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(formatter)
+    logger.addHandler(file_handler)
+    logger.addHandler(console_handler)
     logger.setLevel(logging.INFO)
+    logger.propagate = False
 STATIC_DIR = Path(__file__).parent / "static"
 JOB_ROOT = Path(os.environ.get(
     "VIDEO_CONVERTER_WEB_JOB_DIR",
@@ -68,6 +82,10 @@ app = FastAPI(
     openapi_url=None,
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def is_containerized() -> bool:
+    return os.environ.get("VIDEO_CONVERTER_DOCKER", "").lower() in {"1", "true", "yes"}
 
 
 def allowed_roots() -> list[Path]:
@@ -96,8 +114,35 @@ def allowed_roots() -> list[Path]:
     return roots
 
 
-def path_is_allowed(path: Path) -> bool:
-    for root in allowed_roots():
+def output_roots() -> list[Path]:
+    """Return only writable roots that the output-folder picker may select."""
+    if is_containerized():
+        configured = os.environ.get("VIDEO_CONVERTER_OUTPUT_ROOTS", "/output")
+        candidates = [
+            Path(value).expanduser()
+            for value in configured.split(os.pathsep)
+            if value.strip()
+        ]
+    else:
+        candidates = allowed_roots()
+
+    roots: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if (
+            resolved.is_dir()
+            and os.access(resolved, os.W_OK | os.X_OK)
+            and resolved not in roots
+        ):
+            roots.append(resolved)
+    return roots
+
+
+def path_is_allowed(path: Path, roots: list[Path] | None = None) -> bool:
+    for root in roots if roots is not None else allowed_roots():
         try:
             path.relative_to(root)
             return True
@@ -115,10 +160,13 @@ def validate_output_directory(raw_path: str) -> Path:
         raise ValueError(f"Output folder does not exist: {raw_path}") from exc
     if not path.is_dir():
         raise ValueError("The output path must be a directory.")
-    if not path_is_allowed(path):
+    roots = output_roots()
+    if not path_is_allowed(path, roots):
+        if is_containerized():
+            raise ValueError("Choose a writable folder inside a mounted Docker output directory (normally /output).")
         raise ValueError("Choose a folder inside your home directory or a mounted media/data volume.")
     if not os.access(path, os.W_OK | os.X_OK):
-        raise ValueError("The selected output folder is not writable.")
+        raise ValueError("The selected output folder is not writable by VideoConverter.")
     return path
 
 
@@ -144,11 +192,14 @@ def public_job(job: dict) -> dict:
 
 @app.middleware("http")
 async def local_only_guard(request: Request, call_next):
+    started = time.perf_counter()
+    request_id = uuid.uuid4().hex[:12]
     hostname = (request.url.hostname or "").lower()
-    if hostname not in {"127.0.0.1", "localhost", "::1"}:
-        return FileResponse(STATIC_DIR / "error.html", status_code=403)
+    response = None
 
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    if hostname not in {"127.0.0.1", "localhost", "::1"}:
+        response = FileResponse(STATIC_DIR / "error.html", status_code=403)
+    elif request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         origin = request.headers.get("origin")
         if origin:
             try:
@@ -157,22 +208,52 @@ async def local_only_guard(request: Request, call_next):
                 origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
                 request_port = request.url.port or (443 if request.url.scheme == "https" else 80)
             except ValueError:
-                return FileResponse(STATIC_DIR / "error.html", status_code=403)
-            if origin_host not in {"127.0.0.1", "localhost", "::1"} or origin_port != request_port:
-                return FileResponse(STATIC_DIR / "error.html", status_code=403)
-        if request.headers.get("sec-fetch-site") == "cross-site":
-            return FileResponse(STATIC_DIR / "error.html", status_code=403)
+                response = FileResponse(STATIC_DIR / "error.html", status_code=403)
+            else:
+                if origin_host not in {"127.0.0.1", "localhost", "::1"} or origin_port != request_port:
+                    response = FileResponse(STATIC_DIR / "error.html", status_code=403)
+        if response is None and request.headers.get("sec-fetch-site") == "cross-site":
+            response = FileResponse(STATIC_DIR / "error.html", status_code=403)
 
-    response = await call_next(request)
+    if response is None:
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception(
+                "Unhandled request exception request_id=%s method=%s path=%s",
+                request_id,
+                request.method,
+                request.url.path,
+            )
+            raise
+
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        "img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'"
     )
-    return response
+    response.headers["X-Request-ID"] = request_id
 
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+    if response.status_code >= 500:
+        logger.error(
+            "HTTP %s %s status=%d duration_ms=%s request_id=%s",
+            request.method, request.url.path, response.status_code, elapsed_ms, request_id,
+        )
+    elif response.status_code >= 400:
+        logger.warning(
+            "HTTP %s %s status=%d duration_ms=%s request_id=%s",
+            request.method, request.url.path, response.status_code, elapsed_ms, request_id,
+        )
+    elif request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        logger.info(
+            "HTTP %s %s status=%d duration_ms=%s request_id=%s",
+            request.method, request.url.path, response.status_code, elapsed_ms, request_id,
+        )
+    return response
 
 @app.get("/", include_in_schema=False)
 async def index():
@@ -185,61 +266,108 @@ async def health():
     return {"status": "ok", "version": __version__, "local_only": True, "containerized": containerized}
 
 
+def _log_files() -> list[Path]:
+    rotated = [
+        path for path in LOG_DIR.glob("application.log.*")
+        if path.is_file()
+    ]
+    rotated.sort(
+        key=lambda path: int(path.name.rsplit(".", 1)[-1])
+        if path.name.rsplit(".", 1)[-1].isdigit() else 0,
+        reverse=True,
+    )
+    active = LOG_DIR / "application.log"
+    return rotated + ([active] if active.is_file() else [])
+
+
+def _read_all_log_lines() -> list[str]:
+    lines: list[str] = []
+    for path in _log_files():
+        try:
+            lines.extend(path.read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            logger.exception("Could not read log file %s", path.name)
+    return lines
+
+
 @app.get("/api/logs")
 async def read_logs():
-    log_path = LOG_DIR / "application.log"
-    if not log_path.is_file():
-        return {"lines": []}
-    try:
-        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
-    except OSError as exc:
-        raise HTTPException(500, "Could not read the local application log.") from exc
-    return {"lines": lines}
+    return {"lines": _read_all_log_lines()[-500:]}
 
 
 @app.get("/api/logs/download")
 async def download_logs():
-    log_path = LOG_DIR / "application.log"
-    if not log_path.is_file():
+    lines = _read_all_log_lines()
+    if not lines:
         raise HTTPException(404, "No application log is available yet.")
-    return FileResponse(log_path, filename="video-converter.log", media_type="text/plain")
+    return PlainTextResponse(
+        "\n".join(lines) + "\n",
+        headers={"Content-Disposition": 'attachment; filename="video-converter-logs.txt"'},
+    )
+
+
+class ClientLogPayload(BaseModel):
+    level: str = "error"
+    message: str = Field(min_length=1, max_length=1000)
+    stack: str | None = Field(default=None, max_length=2500)
+    source: str | None = Field(default=None, max_length=300)
+
+
+@app.post("/api/logs/client")
+async def record_client_log(payload: ClientLogPayload):
+    level = payload.level.lower()
+    if level not in {"warning", "error"}:
+        raise HTTPException(400, "Client log level must be warning or error.")
+    message = " ".join(payload.message.replace("\r", " ").replace("\n", " ").split())[:1000]
+    stack = " | ".join(payload.stack.replace("\r", " ").splitlines())[:2500] if payload.stack else ""
+    source = " ".join((payload.source or "browser").replace("\r", " ").replace("\n", " ").split())[:300]
+    log_method = logger.warning if level == "warning" else logger.error
+    log_method("Browser %s source=%s message=%s stack=%s", level, source, message, stack)
+    return {"status": "recorded"}
 
 
 @app.get("/api/directories")
 async def browse_directories(path: str | None = None):
-    roots = allowed_roots()
+    roots = output_roots()
     if not roots:
-        raise HTTPException(500, "No accessible local directories were found.")
+        logger.error("No writable output roots are available.")
+        raise HTTPException(500, "No writable output folders are available. Check the Docker output mount permissions.")
     if path is None or not path.strip():
-        current = Path.home().resolve()
+        current = roots[0]
     else:
         try:
             current = Path(path).expanduser().resolve(strict=True)
         except OSError:
             raise HTTPException(400, "Directory does not exist.") from None
-    if not current.is_dir() or not path_is_allowed(current):
-        raise HTTPException(403, "Directory is outside the permitted local browse locations.")
+    if not current.is_dir() or not path_is_allowed(current, roots):
+        raise HTTPException(403, "Choose a directory inside one of the writable output locations.")
 
     directories = []
     try:
         for entry in current.iterdir():
             try:
                 if entry.is_dir() and not entry.is_symlink():
-                    directories.append({"name": entry.name, "path": str(entry)})
+                    resolved = entry.resolve(strict=True)
+                    if path_is_allowed(resolved, roots):
+                        directories.append({
+                            "name": entry.name,
+                            "path": str(resolved),
+                            "writable": os.access(resolved, os.W_OK | os.X_OK),
+                        })
             except OSError:
                 continue
     except PermissionError:
         raise HTTPException(403, "Permission denied while reading this directory.") from None
 
     directories.sort(key=lambda item: item["name"].casefold())
-    parent = current.parent if current.parent != current and path_is_allowed(current.parent) else None
+    parent = current.parent if current.parent != current and path_is_allowed(current.parent, roots) else None
     return {
         "current": str(current),
         "parent": str(parent) if parent else None,
         "roots": [{"name": root.name or str(root), "path": str(root)} for root in roots],
         "directories": directories,
+        "writable": os.access(current, os.W_OK | os.X_OK),
     }
-
 
 @app.post("/api/jobs")
 async def create_job(
@@ -252,6 +380,7 @@ async def create_job(
     container: Annotated[str, Form()] = "mp4",
     trim_start: Annotated[float, Form()] = 0,
     trim_end: Annotated[float | None, Form()] = None,
+    trim_ranges: Annotated[str | None, Form()] = None,
     mode: Annotated[str, Form()] = "quality",
     target_size_mb: Annotated[float | None, Form()] = None,
 ):
@@ -275,6 +404,32 @@ async def create_job(
             raise ValueError("The output filename list does not match the uploaded videos.")
         if any(not isinstance(name, str) for name in names):
             raise ValueError("Output filenames must be text.")
+
+        if trim_ranges:
+            parsed_ranges = json.loads(trim_ranges)
+            if not isinstance(parsed_ranges, list) or len(parsed_ranges) != len(files):
+                raise ValueError("The trim selection list does not match the uploaded videos.")
+            normalized_ranges = []
+            for selection in parsed_ranges:
+                if not isinstance(selection, dict):
+                    raise ValueError("Each trim selection must contain start and end values.")
+                try:
+                    start_value = float(selection.get("start", 0))
+                    end_raw = selection.get("end")
+                    end_value = None if end_raw in (None, "") else float(end_raw)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Trim start and end must be numeric seconds.") from exc
+                if not math.isfinite(start_value) or start_value < 0:
+                    raise ValueError("Trim start must be a finite non-negative time.")
+                if end_value is not None and (
+                    not math.isfinite(end_value) or end_value <= start_value
+                ):
+                    raise ValueError("Trim end must be later than trim start.")
+                normalized_ranges.append({"start": start_value, "end": end_value})
+        else:
+            normalized_ranges = [
+                {"start": trim_start, "end": trim_end} for _ in files
+            ]
     except (ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -318,6 +473,8 @@ async def create_job(
                 "input_name": original_name,
                 "input_size": size,
                 "output_name": names[index],
+                "trim_start": normalized_ranges[index]["start"],
+                "trim_end": normalized_ranges[index]["end"],
                 "status": "queued",
                 "progress": 0,
                 "output_name_final": None,
@@ -349,6 +506,10 @@ async def create_job(
         "elapsed_seconds": 0,
         "eta_seconds": None,
     }
+    logger.info(
+        "Job %s queued files=%d mode=%s output_root=%s",
+        job_id, len(uploaded_items), mode, destination,
+    )
     TASKS[job_id] = asyncio.create_task(run_job(job_id, destination, settings))
     return public_job(JOBS[job_id])
 
@@ -370,22 +531,35 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
             temporary: Path | None = None
             try:
                 source_duration = await asyncio.to_thread(probe_duration, source, ffprobe)
-                trim_end = settings.trim_end if settings.trim_end is not None else source_duration
-                if settings.trim_start >= source_duration or trim_end > source_duration:
+                file_settings = replace(
+                    settings,
+                    trim_start=float(item.get("trim_start", settings.trim_start)),
+                    trim_end=item.get("trim_end", settings.trim_end),
+                )
+                trim_end = file_settings.trim_end if file_settings.trim_end is not None else source_duration
+                if trim_end > source_duration and trim_end - source_duration <= 0.15:
+                    trim_end = source_duration
+                    file_settings = replace(file_settings, trim_end=trim_end)
+                if file_settings.trim_start >= source_duration or trim_end > source_duration:
                     raise ValueError("Trim range exceeds the source video duration.")
-                duration = trim_end - settings.trim_start
+                duration = trim_end - file_settings.trim_start
                 if duration <= 0:
                     raise ValueError("Trim end must be greater than trim start.")
                 low, high = estimate_output_size_range(
-                    item["input_size"], source_duration, settings.codec,
-                    settings.trim_start, trim_end,
+                    item["input_size"], source_duration, file_settings.codec,
+                    file_settings.trim_start, trim_end,
                 )
                 item["estimated_size_min"] = low
                 item["estimated_size_max"] = high
-                job_settings = settings
+                job_settings = file_settings
+                logger.info(
+                    "Job %s file %d/%d prepared duration=%.3fs trim=%.3f..%.3f codec=%s container=%s",
+                    job_id, index + 1, len(job["files"]), duration,
+                    file_settings.trim_start, trim_end, file_settings.codec, file_settings.container,
+                )
                 if job["mode"] == "target":
                     bitrate = target_video_bitrate(job["target_size_mb"], duration)
-                    job_settings = replace(settings, target_video_bitrate=bitrate)
+                    job_settings = replace(file_settings, target_video_bitrate=bitrate)
                     item["target_video_bitrate"] = bitrate
                 destination = output_path_for(
                     source, output_dir, item["output_name"], reserved, extension=settings.container,
@@ -412,6 +586,10 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
                         stderr=asyncio.subprocess.STDOUT,
                     )
                     PROCESSES[job_id] = process
+                    logger.info(
+                        "Job %s FFmpeg pass %d/%d started",
+                        job_id, pass_index + 1, len(commands),
+                    )
                     assert process.stdout is not None
                     while line := await process.stdout.readline():
                         if job["cancel_requested"] and process.returncode is None:
@@ -445,8 +623,14 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
                         item["status"] = "cancelled"
                         break
                     if return_code:
-                        detail = "\n".join(messages[-4:])
-                        raise RuntimeError(f"FFmpeg pass {pass_index + 1} exited with code {return_code}. {detail}".strip())
+                        detail = "\n".join(messages[-8:])
+                        logger.error(
+                            "Job %s FFmpeg pass %d failed exit_code=%d output_tail=%s",
+                            job_id, pass_index + 1, return_code, detail,
+                        )
+                        raise RuntimeError(
+                            f"FFmpeg pass {pass_index + 1} exited with code {return_code}. {detail}".strip()
+                        )
                 if job["cancel_requested"]:
                     if temporary.exists():
                         temporary.unlink()
@@ -480,6 +664,15 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
                 else:
                     item["status"] = "failed"
                     item["error"] = str(exc)[:1500]
+                    diagnostic_output = getattr(exc, "stderr", None) or getattr(exc, "output", None)
+                    if diagnostic_output:
+                        if isinstance(diagnostic_output, bytes):
+                            diagnostic_output = diagnostic_output.decode("utf-8", errors="replace")
+                        logger.error(
+                            "External tool diagnostics for %s: %s",
+                            item["input_name"],
+                            str(diagnostic_output)[-3000:],
+                        )
                     logger.exception("Conversion failed for %s", item["input_name"])
             finally:
                 PROCESSES.pop(job_id, None)

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -52,6 +54,130 @@ class LocalWebTests(unittest.TestCase):
             json={"path": str(Path.home())},
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_docker_output_browser_exposes_only_writable_output_mounts(self):
+        output_root = self.root / "docker-output"
+        input_root = self.root / "docker-input"
+        output_root.mkdir()
+        input_root.mkdir()
+        environment = {
+            "VIDEO_CONVERTER_DOCKER": "1",
+            "VIDEO_CONVERTER_OUTPUT_ROOTS": str(output_root),
+            "VIDEO_CONVERTER_ALLOWED_ROOTS": os.pathsep.join((str(input_root), str(output_root))),
+        }
+        with patch.dict(os.environ, environment):
+            response = self.client.get("/api/directories")
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(Path(response.json()["current"]), output_root.resolve())
+            self.assertTrue(response.json()["writable"])
+            self.assertEqual(
+                [Path(root["path"]) for root in response.json()["roots"]],
+                [output_root.resolve()],
+            )
+            denied = self.client.get("/api/directories", params={"path": str(input_root)})
+            self.assertEqual(denied.status_code, 403)
+            self.assertEqual(validate_output_directory(str(output_root)), output_root.resolve())
+            with self.assertRaises(ValueError):
+                validate_output_directory(str(input_root))
+
+    def test_browser_errors_are_recorded_in_local_diagnostics(self):
+        response = self.client.post(
+            "/api/logs/client",
+            json={
+                "level": "error",
+                "message": "synthetic browser diagnostic failure",
+                "stack": "at test (app.js:1)",
+                "source": "test_web.py",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        logs = self.client.get("/api/logs").json()["lines"]
+        self.assertTrue(
+            any("synthetic browser diagnostic failure" in line for line in logs),
+            logs[-20:],
+        )
+
+    def test_probe_failure_includes_external_tool_diagnostics_in_logs(self):
+        source = self.root / "broken-source.mp4"
+        output = self.root / "broken-output"
+        output.mkdir()
+        source.write_bytes(b"not a valid MP4 stream")
+        with source.open("rb") as stream:
+            response = self.client.post(
+                "/api/jobs",
+                data={
+                    "output_dir": str(output),
+                    "output_names": '["broken-output"]',
+                    "codec": "h264",
+                    "quality": "30",
+                    "preset": "ultrafast",
+                },
+                files={"files": ("broken-source.mp4", stream, "video/mp4")},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        job_id = response.json()["id"]
+        result = None
+        for _ in range(100):
+            result = self.client.get(f"/api/jobs/{job_id}").json()
+            if result["status"] in {"completed_with_errors", "failed", "completed"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(result["status"], "completed_with_errors", result)
+        logs = self.client.get("/api/logs").json()["lines"]
+        self.assertTrue(
+            any("External tool diagnostics for broken-source.mp4" in line for line in logs),
+            logs[-30:],
+        )
+
+    def test_per_file_visual_trim_selection_reaches_ffmpeg(self):
+        source = self.root / "trim-source.mkv"
+        output = self.root / "trim-output"
+        output.mkdir()
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=15",
+                "-t", "3", "-c:v", "libx264", "-preset", "ultrafast", str(source),
+            ],
+            check=True,
+        )
+        with source.open("rb") as stream:
+            response = self.client.post(
+                "/api/jobs",
+                data={
+                    "output_dir": str(output),
+                    "output_names": '["trimmed-video"]',
+                    "trim_ranges": json.dumps([{"start": 0.5, "end": 1.5}]),
+                    "codec": "h264",
+                    "quality": "30",
+                    "preset": "ultrafast",
+                },
+                files={"files": ("trim-source.mkv", stream, "video/x-matroska")},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["files"][0]["trim_start"], 0.5)
+        self.assertEqual(response.json()["files"][0]["trim_end"], 1.5)
+        job_id = response.json()["id"]
+
+        result = None
+        for _ in range(120):
+            result = self.client.get(f"/api/jobs/{job_id}").json()
+            if result["status"] in {"completed", "completed_with_errors", "failed", "cancelled"}:
+                break
+            time.sleep(0.1)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["status"], "completed", result)
+        output_file = output / "trimmed-video.mp4"
+        self.assertTrue(output_file.is_file())
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "json", str(output_file),
+            ],
+            capture_output=True, text=True, check=True,
+        )
+        duration = float(json.loads(probe.stdout)["format"]["duration"])
+        self.assertAlmostEqual(duration, 1.0, delta=0.2)
 
     def test_upload_and_real_ffmpeg_conversion(self):
         source = self.root / "sample.mkv"

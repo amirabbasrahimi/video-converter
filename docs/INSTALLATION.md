@@ -1,5 +1,4 @@
 # VideoConverter — Installation and Usage
-# VideoConverter — Installation and Usage
 
 Docker is optional. Choose native desktop, local Web, Docker Web, or headless CLI.
 
@@ -21,19 +20,19 @@ Launch VideoConverter from the desktop application menu or run .venv/bin/python 
 
 ~~~bash
 sudo apt update
-sudo apt install -y ffmpeg python3
+sudo apt install -y ffmpeg python3 python3-venv
 git clone https://github.com/amirabbasrahimi/video-converter.git
 cd video-converter
 ./install-web.sh
 ./run-web.sh
 ~~~
 
-Open http://127.0.0.1:8765. Keep the terminal open; press Ctrl+C to stop. The service binds to loopback only. Add videos through the browser and select an existing output folder.
+Open http://127.0.0.1:8765. Keep the terminal open; press Ctrl+C to stop. The service binds to loopback only. Add videos through the browser, select **Trim** beside a queued video to preview and set its visual in/out points, and choose an existing writable output folder. Open **Logs & Monitoring** to inspect and export browser, API and FFmpeg diagnostics.
 
 If PyPI is unavailable on Ubuntu:
 
 ~~~bash
-sudo apt install -y python3-fastapi python3-uvicorn python3-multipart
+sudo apt install -y python3-fastapi python3-uvicorn python3-multipart python3-setuptools python3-wheel
 VIDEO_CONVERTER_USE_SYSTEM_PACKAGES=1 PYTHON_BIN=/usr/bin/python3 ./install-web.sh
 ~~~
 
@@ -42,12 +41,12 @@ VIDEO_CONVERTER_USE_SYSTEM_PACKAGES=1 PYTHON_BIN=/usr/bin/python3 ./install-web.
 Install Docker Engine and the Docker Compose plugin using the official instructions for your distribution. From the repository root:
 
 ~~~bash
-mkdir -p input output
+mkdir -p input output logs
 export VIDEO_UID="$(id -u)" VIDEO_GID="$(id -g)"
 docker compose -f docker-compose.web.yml up --build -d
 ~~~
 
-Open http://127.0.0.1:8765. Add videos through the browser or put files in input; choose /output as destination. Results appear in the host output directory.
+Open http://127.0.0.1:8765. Add videos through the browser or put files in input; choose a writable folder under /output as destination. The folder browser intentionally exposes only writable mounted output locations in Docker. Results appear in the host output directory, and persistent diagnostics are stored in the host logs/ folder.
 
 Stop:
 
@@ -92,12 +91,13 @@ The installer adds Start Menu shortcuts and optional desktop shortcuts. The port
 ## Usage
 
 1. Add one or more videos using the file picker or drag-and-drop.
-2. Edit the output filename if required and choose the output folder.
-3. Select H.264 for broad compatibility or H.265/HEVC for potentially smaller files.
-4. Choose an encoding preset. Slower presets generally trade time for compression efficiency.
-5. Adjust CRF. Lower values retain more detail and usually produce larger files; higher values reduce size and quality.
-6. Start compression and monitor per-file progress.
-7. Check the output before deleting the original.
+2. Edit the output filename if required and choose a writable output folder.
+3. For each video, select **Trim** to open the visual editor. Preview the video, seek in the player, and drag the independent start/end timeline handles; apply the selected segment.
+4. Select H.264 for broad compatibility or H.265/HEVC for potentially smaller files.
+5. Choose an encoding preset. Slower presets generally trade time for compression efficiency.
+6. Adjust CRF or choose target-size mode. Lower CRF retains more detail and usually produces larger files.
+7. Start compression and monitor per-file progress and Logs & Monitoring.
+8. Check the output before deleting the original.
 
 CRF mode targets visual quality rather than an exact file size. Target-size mode reports feasibility and actual output size; exact byte-for-byte size cannot be guaranteed.
 
