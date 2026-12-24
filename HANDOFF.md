@@ -3,48 +3,58 @@
 Date: 2026-12-24
 
 ## Current state
-The initial MVP is implemented in:
+Version 0.2 is under development in:
  /home/amirabbas/Documents/Projects/VideoConverter
 
 Public GitHub repository:
 https://github.com/amirabbasrahimi/video-converter
 
-Branch: main
+Base branch: main. The original v0.1 Tkinter application is being replaced by a PySide6 desktop application.
 
-Latest code commit: e86d65e.
+## Version 0.2 scope
+- PySide6 desktop UI, replacing Tkinter.
+- Visible Start compression button, drag-and-drop queue and native file/folder dialogs.
+- Add folder support (non-recursive scan).
+- Editable output filename per queue row; blank name falls back to source_compressed.mp4.
+- H.264 / H.265 settings, progress, cancellation and collision-safe outputs.
+- Shared FFmpeg core and headless CLI.
+- Docker image for headless conversion.
+- Linux desktop launcher installer.
+- Windows x64 installer and portable ZIP build workflow.
+- macOS explicitly marked Coming soon pending native packaging, signing and testing.
 
-## Run
-Requirements: Python 3.10+, Tkinter, FFmpeg and FFprobe on PATH.
-
+## Development commands
 ~~~bash
-cd /home/amirabbas/Documents/Projects/VideoConverter
-python3 video_converter.py
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[gui,build]"
+python -m videoconverter
+python -m unittest discover -s tests -v
+ruff check .
 ~~~
 
-## Verify
+## Docker
 ~~~bash
-python3 -m unittest discover -s tests -v
-python3 -m compileall -q video_converter.py tests
+docker build -t video-converter:0.2.0 .
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/input:/input:ro" -v "$PWD/output:/output" video-converter:0.2.0 --input /input/video.mkv --output-dir /output
 ~~~
 
-GitHub Actions runs Ruff, unit tests and compileall on pushes and pull requests to main.
+## Linux desktop install
+Requirements: Python 3.10+, python3-venv, FFmpeg/FFprobe.
+~~~bash
+sudo apt install ffmpeg python3-venv
+./install-desktop.sh
+~~~
 
-## Implemented behavior
-- Batch input selection and MP4 output.
-- H.264 default and optional H.265.
-- CRF quality and encoder preset selection.
-- AAC audio encoding, progress reporting and cancellation.
-- No overwrite of original inputs; collision-safe output filenames.
-- MIT license and contributor/security documentation.
+## Packaging
+- Windows workflow: .github/workflows/windows-release.yml; manual dispatch builds installer and portable ZIP as reviewable GitHub Actions artifacts.
+- Linux desktop menu integration: install-desktop.sh.
+- macOS: Coming soon. No macOS binary is currently produced.
+- See docs/THIRD_PARTY_NOTICES.md: packaged Qt and FFmpeg binaries require license/provenance review before public redistribution.
 
-## Important boundaries
-- FFmpeg-supported input containers/codecs are accepted; the UI's extension filter is only a convenience, and All files can be selected.
-- H.264 is the compatibility default. H.265 can reduce size but may take longer and may not play on all devices.
-- CRF does not guarantee a specific output size or imperceptible quality loss.
-- Subtitles, chapters, attachments, HDR metadata and unusual stream layouts are not guaranteed to be preserved.
-- Do not delete source videos automatically.
+## Known validation limits
+The development host cannot reach the Python package index through its configured proxy, so PySide6 cannot currently be installed locally. Source compilation and core/CLI integration tests can run locally; GUI import/smoke tests and Windows packaging are delegated to GitHub Actions. Do not claim a locally rendered PySide6 GUI or Windows installer until those workflows succeed.
 
-## Next action
-Test the app on several real videos, inspect output quality and compatibility, then address any reproducible defects before adding installers or advanced features.
-
-See docs/DEVELOPMENT_LOG.md for the detailed session record.
+## Previous version
+The v0.1 implementation remains in Git history. Its prior handoff is superseded by this document.
+See docs/DEVELOPMENT_LOG.md for session-by-session evidence.

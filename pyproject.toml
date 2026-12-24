@@ -1,12 +1,29 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "video-converter"
-version = "0.1.0"
-description = "A lightweight desktop video compressor powered by FFmpeg"
+version = "0.2.0"
+description = "A cross-platform desktop video compressor powered by FFmpeg"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {file = "LICENSE"}
-authors = [{name = "Amir Abbas Rahimi"}]
+license = { file = "LICENSE" }
+authors = [{ name = "Amir Abbas Rahimi" }]
 dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.8,<7"]
+build = ["PySide6>=6.8,<7", "pyinstaller>=6.10", "ruff>=0.9"]
+
+[project.scripts]
+video-converter-cli = "videoconverter.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.ruff]
 line-length = 100

@@ -2,10 +2,12 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from video_converter import EncodeSettings, build_ffmpeg_command, format_bytes, output_path_for
+from videoconverter.core import (
+    EncodeSettings, build_ffmpeg_command, format_bytes, output_path_for, safe_output_stem,
+)
 
 
-class VideoConverterTests(unittest.TestCase):
+class VideoConverterCoreTests(unittest.TestCase):
     def test_builds_h264_mp4_command(self):
         command = build_ffmpeg_command("ffmpeg", Path("input.mkv"), Path("output.mp4"), EncodeSettings())
         self.assertIn("libx264", command)
@@ -21,19 +23,48 @@ class VideoConverterTests(unittest.TestCase):
         self.assertIn("libx265", command)
         self.assertIn("28", command)
 
-    def test_rejects_invalid_codec_and_quality(self):
-        with self.assertRaises(ValueError):
-            build_ffmpeg_command("ffmpeg", Path("a"), Path("b"), EncodeSettings(codec="vp9"))
-        with self.assertRaises(ValueError):
-            build_ffmpeg_command("ffmpeg", Path("a"), Path("b"), EncodeSettings(quality=52))
+    def test_rejects_invalid_codec_quality_and_preset(self):
+        for settings in (
+            EncodeSettings(codec="vp9"),
+            EncodeSettings(quality=52),
+            EncodeSettings(preset="invalid"),
+        ):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                build_ffmpeg_command("ffmpeg", Path("a"), Path("b"), settings)
 
-    def test_output_path_avoids_overwrite(self):
+    def test_output_path_avoids_existing_and_reserved_names(self):
         with TemporaryDirectory() as folder:
-            first = output_path_for(Path("clip.mkv"), Path(folder))
+            output_dir = Path(folder)
+            first = output_path_for(Path("clip.mkv"), output_dir)
             self.assertEqual(first.name, "clip_compressed.mp4")
             first.touch()
-            second = output_path_for(Path("clip.mkv"), Path(folder))
+            second = output_path_for(Path("clip.mkv"), output_dir)
             self.assertEqual(second.name, "clip_compressed_2.mp4")
+            reserved = {second}
+            third = output_path_for(Path("clip.mkv"), output_dir, reserved=reserved)
+            self.assertEqual(third.name, "clip_compressed_3.mp4")
+
+    def test_custom_name_and_default_name(self):
+        with TemporaryDirectory() as folder:
+            output_dir = Path(folder)
+            source = Path("my video.mov")
+            self.assertEqual(output_path_for(source, output_dir, "final cut").name, "final cut.mp4")
+            self.assertEqual(output_path_for(source, output_dir).name, "my video_compressed.mp4")
+            self.assertEqual(output_path_for(source, output_dir, "").suffix, ".mp4")
+
+    def test_sanitizes_custom_names(self):
+        self.assertEqual(safe_output_stem("../bad:name", "fallback"), "bad_name")
+        self.assertEqual(safe_output_stem("  ", "fallback"), "fallback")
+        self.assertEqual(safe_output_stem("movie.mp4", "fallback"), "movie")
+
+    def test_never_overwrites_source(self):
+        with TemporaryDirectory() as folder:
+            output_dir = Path(folder)
+            source = output_dir / "movie.mp4"
+            source.touch()
+            destination = output_path_for(source, output_dir, "movie")
+            self.assertNotEqual(source.resolve(), destination.resolve())
+            self.assertEqual(destination.name, "movie_2.mp4")
 
     def test_format_bytes(self):
         self.assertEqual(format_bytes(1024), "1.0 KB")

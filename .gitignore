@@ -21,3 +21,8 @@ venv/
 *.ts
 *.mts
 *.m2ts
+build/
+dist/
+dist-installer/
+*.spec
+bin/

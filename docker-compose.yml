@@ -1,0 +1,9 @@
+services:
+  video-converter:
+    build: .
+    image: video-converter:0.2.0
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./input:/input:ro
+      - ./output:/output
+    entrypoint: ["python", "-m", "videoconverter", "--cli"]
