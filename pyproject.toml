@@ -1,0 +1,13 @@
+[project]
+name = "video-converter"
+version = "0.1.0"
+description = "A lightweight desktop video compressor powered by FFmpeg"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [{name = "Amir Abbas Rahimi"}]
+dependencies = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
