@@ -98,7 +98,7 @@ class VideoConverterApp:
         self.running = False
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
         self.codec = tk.StringVar(value="H.264 (best compatibility)")
-        self.quality = tk.IntVar(value=23)
+        self.quality = tk.DoubleVar(value=23)
         self.preset = tk.StringVar(value="medium")
         self.status = tk.StringVar(value="Add one or more video files to begin.")
         self.progress_text = tk.StringVar(value="Ready")
@@ -165,7 +165,7 @@ class VideoConverterApp:
     def add_files(self) -> None:
         paths = filedialog.askopenfilenames(
             title="Select videos",
-            filetypes=(("Video files", " ".join(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))),
+            filetypes=(("Video files", tuple(f"*{ext}" for ext in sorted(VIDEO_EXTENSIONS))),
                        ("All files", "*.*")),
         )
         for raw in paths:
@@ -211,7 +211,7 @@ class VideoConverterApp:
             return
         settings = EncodeSettings(
             codec="h265" if self.codec.get().startswith("H.265") else "h264",
-            quality=int(self.quality.get()), preset=self.preset.get(),
+            quality=int(round(self.quality.get())), preset=self.preset.get(),
         )
         files = list(self.files)
         self.cancel_event.clear()
