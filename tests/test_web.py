@@ -15,11 +15,12 @@ from videoconverter.web.app import app, validate_output_directory
 class LocalWebTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app, base_url="http://127.0.0.1:8765")
+        self.client.__enter__()
         self.temp_dir = tempfile.TemporaryDirectory(dir=Path.home())
         self.root = Path(self.temp_dir.name)
 
     def tearDown(self):
-        self.client.close()
+        self.client.__exit__(None, None, None)
         self.temp_dir.cleanup()
 
     def test_home_and_health_are_available(self):
