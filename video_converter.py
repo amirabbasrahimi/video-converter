@@ -211,7 +211,7 @@ class VideoConverterApp:
             return
         settings = EncodeSettings(
             codec="h265" if self.codec.get().startswith("H.265") else "h264",
-            quality=int(round(self.quality.get())), preset=self.preset.get(),
+            quality=round(self.quality.get()), preset=self.preset.get(),
         )
         files = list(self.files)
         self.cancel_event.clear()
