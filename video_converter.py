@@ -158,7 +158,7 @@ class VideoConverterApp:
         ttk.Button(actions, text="Open output folder", command=self.open_output).pack(side="right")
 
     def _quality_changed(self, _value: str) -> None:
-        value = int(round(self.quality.get()))
+        value = self.quality.get()
         self.quality.set(value)
         self.quality_label.configure(text=f"{value}" + (" (recommended)" if value == 23 else ""))
 
@@ -206,7 +206,7 @@ class VideoConverterApp:
             output.mkdir(parents=True, exist_ok=True)
             if not output.is_dir():
                 raise NotADirectoryError(output)
-        except Exception as exc:
+        except (OSError, RuntimeError) as exc:
             messagebox.showerror(APP_NAME, str(exc))
             return
         settings = EncodeSettings(
@@ -278,7 +278,7 @@ class VideoConverterApp:
                 after = destination.stat().st_size
                 results.append((source, destination, before, after))
                 completed += 1
-            except Exception as exc:
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as exc:
                 if destination and destination.exists():
                     destination.unlink()
                 errors.append(f"{source.name}: {exc}")
@@ -344,7 +344,7 @@ class VideoConverterApp:
                 subprocess.Popen(["open", str(folder)])
             else:
                 subprocess.Popen(["xdg-open", str(folder)])
-        except Exception as exc:
+        except (OSError, subprocess.SubprocessError) as exc:
             messagebox.showerror(APP_NAME, f"Could not open folder: {exc}")
 
     def _on_close(self) -> None:
