@@ -295,13 +295,21 @@ class MainWindow(QMainWindow):
             existing.add(path.resolve())
             row = self.table.rowCount()
             self.table.insertRow(row)
-            self.table.setItem(row, 0, QTableWidgetItem(path.name))
-            self.table.setItem(row, 1, QTableWidgetItem(format_bytes(path.stat().st_size)))
+            input_item = QTableWidgetItem(path.name)
+            input_item.setFlags(input_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(row, 0, input_item)
+            size_item = QTableWidgetItem(format_bytes(path.stat().st_size))
+            size_item.setFlags(size_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(row, 1, size_item)
             name_item = QTableWidgetItem(f"{path.stem}_compressed")
             name_item.setToolTip("Edit this filename before conversion. The .mp4 extension is added automatically.")
             self.table.setItem(row, 2, name_item)
-            self.table.setItem(row, 3, QTableWidgetItem("Queued"))
-            self.table.setItem(row, 4, QTableWidgetItem("0%"))
+            status_item = QTableWidgetItem("Queued")
+            status_item.setFlags(status_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(row, 3, status_item)
+            progress_item = QTableWidgetItem("0%")
+            progress_item.setFlags(progress_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(row, 4, progress_item)
             self.table.item(row, 0).setToolTip(str(path))
             added += 1
         self.queue_count.setText(f"{len(self.jobs)} video(s)")
@@ -422,6 +430,9 @@ class MainWindow(QMainWindow):
 
     def on_batch_finished(self, cancelled: bool) -> None:
         if cancelled:
+            for row in range(self.table.rowCount()):
+                if self.table.item(row, 3).text() == "Converting":
+                    self.table.item(row, 3).setText("Cancelled")
             self.status_label.setText("Conversion cancelled. Completed outputs were kept.")
         else:
             completed = sum(

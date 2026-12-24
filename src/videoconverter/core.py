@@ -68,6 +68,11 @@ def safe_output_stem(name: str, fallback: str) -> str:
     stem = "".join("_" if char in invalid or ord(char) < 32 else char for char in stem)
     if not stem:
         stem = fallback
+    reserved_names = {"CON", "PRN", "AUX", "NUL"}
+    reserved_names.update(f"COM{index}" for index in range(1, 10))
+    reserved_names.update(f"LPT{index}" for index in range(1, 10))
+    if stem.upper() in reserved_names:
+        stem = f"_{stem}"
     return stem[:180]
 
 

@@ -60,6 +60,7 @@ class VideoConverterCoreTests(unittest.TestCase):
         self.assertEqual(safe_output_stem("../bad:name", "fallback"), "bad_name")
         self.assertEqual(safe_output_stem("  ", "fallback"), "fallback")
         self.assertEqual(safe_output_stem("movie.mp4", "fallback"), "movie")
+        self.assertEqual(safe_output_stem("CON", "fallback"), "_CON")
 
     def test_never_overwrites_source(self):
         with TemporaryDirectory() as folder:
