@@ -131,3 +131,10 @@ The user supplied a screenshot showing one successful local conversion: MKV 214 
 - Local verification: Python compileall passed; Node syntax check passed; 12 core unit tests passed; FFmpeg integration smoke test passed for a 2-second trim and real two-pass encode; Debian package script built and its control/archive contents were inspected using a temporary stub executable.
 - Not verified locally: FastAPI/API integration suite (FastAPI/Uvicorn/multipart/httpx unavailable), PySide6/PyInstaller build, Ruff, full Windows installer build, actual PyInstaller .deb install, and Docker image/runtime (Docker build had previously been interrupted by slow apt downloads). The new GitHub release workflow is designed to perform these checks on hosted runners.
 - Current task branch must be pushed and workflow_dispatch run on it before creating tag `v0.4.0-rc.1`. Publish is gated on all three build/smoke jobs. Do not claim release assets exist until the hosted workflow succeeds and the GitHub Release page is checked.
+
+
+## Release candidate correction — 2026-12-24
+
+- First tag `v0.4.0-rc.1` started the three-platform workflow. Docker Web build and real upload/trim/two-pass conversion smoke test passed. Windows build was still running. Debian job stopped in its lint/test step because the test suite imports the Web extra, which that job had not installed.
+- Corrected Debian build dependencies to install `.[gui,web,build,test]` for the test stage. Removed the Windows `.ico` icon argument from Linux PyInstaller; Debian desktop entry uses the SVG icon instead.
+- Updated release notes for `v0.4.0-rc.2`. The failed rc.1 tag must be removed and rc.2 tagged after this fix is merged.
