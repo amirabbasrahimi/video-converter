@@ -94,3 +94,13 @@ Docker status clarified: the existing Dockerfile/Compose support headless CLI on
 Rust rewrite is not approved or recommended for v0.4.0; retain the shared Python/FFmpeg architecture and reconsider only after profiling.
 
 The user supplied a screenshot showing one successful local conversion: MKV 214 MB to MP4 114 MB, with the completed state visible. This is user-provided runtime evidence for that conversion, not a substitute for automated regression tests.
+
+
+## Docker Web and installation documentation — 2026-12-24
+
+- User approved Docker as an optional deployment mode from the start of v0.4; native desktop remains the standard desktop path.
+- Added multi-target Dockerfile: CLI remains the default target; optional Web target installs FastAPI/Uvicorn and FFmpeg.
+- Added Docker Compose Web service with loopback-only host binding, host UID/GID mapping, read-only input mount, writable output mount, read-only root filesystem, tmpfs job staging, no-new-privileges and dropped capabilities. Default Web upload caps are 1 GiB per file / 1.5 GiB total.
+- Added configurable allowed filesystem roots and container-aware health metadata; host file-manager open action is disabled in Docker mode.
+- Added docs/INSTALLATION.md and linked it from README. Guide documents native Linux, local Web, Docker Web/CLI, Windows workflow artifact download, usage, troubleshooting and security.
+- Updated v0.4 roadmap. Validation status must be refreshed after Docker build and runtime tests.

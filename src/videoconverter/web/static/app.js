@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { files: [], jobId: null, uploadXhr: null, busy: false, polling: false, currentFolder: null, toastTimer: null };
+const state = { files: [], jobId: null, uploadXhr: null, busy: false, polling: false, currentFolder: null, toastTimer: null, containerized: false };
 const VIDEO_EXTENSIONS = new Set([
   ".3g2", ".3gp", ".asf", ".avi", ".flv", ".m2ts", ".m4v", ".mkv",
   ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".ogv", ".ts", ".vob", ".webm", ".wmv",
@@ -130,7 +130,8 @@ function renderProgress(job) {
   const terminal = ["completed", "completed_with_errors", "failed", "cancelled"].includes(job.status);
   if (terminal) {
     state.jobId = null;
-    $("cancel-job").classList.add("hidden"); $("open-output").classList.remove("hidden");
+    $("cancel-job").classList.add("hidden");
+    if (!state.containerized) $("open-output").classList.remove("hidden");
     $("progress-title").textContent = job.status === "completed" ? "Compression complete"
       : job.status === "cancelled" ? "Conversion cancelled"
       : job.status === "failed" ? "Conversion failed" : "Finished with errors";
@@ -285,10 +286,14 @@ function initEvents() {
 async function initialize() {
   initEvents(); updateQualityLabel();
   try {
-    const health = await api("/api/health"); $("version").textContent = "v" + health.version;
+    const health = await api("/api/health");
+    $("version").textContent = "v" + health.version;
+    state.containerized = Boolean(health.containerized);
     const directories = await api("/api/directories");
     const videos = directories.directories.find((entry) => entry.name === "Videos");
-    $("output-dir").value = videos ? videos.path : directories.current;
+    const containerOutput = directories.roots.find((entry) => entry.path === "/output");
+    $("output-dir").value = state.containerized && containerOutput ? containerOutput.path
+      : videos ? videos.path : directories.current;
   } catch (error) { notify(error.message, true); }
   setBusy(false); renderQueue();
 }

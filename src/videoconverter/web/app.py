@@ -55,6 +55,8 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 def allowed_roots() -> list[Path]:
     candidates = [Path.home()]
+    configured_roots = os.environ.get("VIDEO_CONVERTER_ALLOWED_ROOTS", "")
+    candidates.extend(Path(value).expanduser() for value in configured_roots.split(os.pathsep) if value.strip())
     if os.name == "nt":
         import string
         candidates.extend(Path(letter + ":\\") for letter in string.ascii_uppercase)
@@ -155,7 +157,8 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": __version__, "local_only": True}
+    containerized = os.environ.get("VIDEO_CONVERTER_DOCKER", "").lower() in {"1", "true", "yes"}
+    return {"status": "ok", "version": __version__, "local_only": True, "containerized": containerized}
 
 
 @app.get("/api/directories")
@@ -463,6 +466,8 @@ async def open_output(payload: OpenOutputRequest):
         directory = validate_output_directory(payload.path)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    if os.environ.get("VIDEO_CONVERTER_DOCKER", "").lower() in {"1", "true", "yes"}:
+        return {"status": "containerized", "path": str(directory)}
     try:
         if platform.system() == "Windows":
             os.startfile(str(directory))  # type: ignore[attr-defined]
@@ -481,8 +486,12 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically.")
     args = parser.parse_args()
-    if args.host not in {"127.0.0.1", "localhost", "::1"}:
-        parser.error("For security, the local web server can only bind to localhost.")
+    containerized = os.environ.get("VIDEO_CONVERTER_DOCKER", "").lower() in {"1", "true", "yes"}
+    allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+    if containerized:
+        allowed_hosts.add("0.0.0.0")
+    if args.host not in allowed_hosts:
+        parser.error("For security, bind to localhost (or 0.0.0.0 only in opt-in Docker mode).")
     if not 1 <= args.port <= 65535:
         parser.error("Port must be between 1 and 65535.")
     url = f"http://{args.host}:{args.port}/"

@@ -179,3 +179,13 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Created feature branch feat/v0.4-processing-workflow from current local HEAD. No remote push.
 - Fixed missing import os in tests/test_web.py, where os.name was referenced.
 - Detailed decisions recorded in docs/ROADMAP_v0.4.0.md.
+
+
+## Docker Web and installation documentation — 2026-12-24
+
+- User approved Docker as an optional deployment mode from the start of v0.4; native desktop remains the standard desktop path.
+- Added multi-target Dockerfile: CLI remains the default target; optional Web target installs FastAPI/Uvicorn and FFmpeg.
+- Added Docker Compose Web service with loopback-only host binding, host UID/GID mapping, read-only input mount, writable output mount, read-only root filesystem, tmpfs job staging, no-new-privileges and dropped capabilities. Default Web upload caps are 1 GiB per file / 1.5 GiB total.
+- Added configurable allowed filesystem roots and container-aware health metadata; host file-manager open action is disabled in Docker mode.
+- Added docs/INSTALLATION.md and linked it from README. Guide documents native Linux, local Web, Docker Web/CLI, Windows workflow artifact download, usage, troubleshooting and security.
+- Updated v0.4 roadmap. Validation status must be refreshed after Docker build and runtime tests.

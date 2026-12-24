@@ -16,10 +16,10 @@ Implementation target: Web UI + shared FFmpeg core first; desktop UI parity is a
 ## Packaging and deployment
 
 - Debian package (.deb): approved. Build an amd64 package first for Ubuntu 24.04, with explicit dependencies and desktop launcher/icon; verify install, launch, upgrade/uninstall on a clean VM before publishing. Evaluate arm64 separately.
-- Docker: current Dockerfile/Compose support headless CLI only. A Dockerized browser service is not currently implemented. Keep native localhost as the recommended path; defer optional web-in-Docker mode because safe input/output volume mapping and host folder access need a separate design.
+- Docker: maintain two explicit targets: headless CLI (default) and optional Web. Web must publish loopback only, use explicit read-only input and writable output mounts, non-root execution, dropped capabilities, read-only root filesystem, bounded temporary storage and configurable allowed roots. Native remains recommended for ordinary desktop users. Docker is optional.
 - Windows: a GitHub Actions workflow already defines both Inno Setup installer and portable ZIP builds. These are build definitions, not proof of successful current artifacts or a verified public release. Run workflow, inspect artifacts, and test on clean Windows before marking complete.
 - macOS native packages, signing/notarization and Apple Silicon/Intel verification: Coming Soon.
-- Windows signed/verified public release and optional web-in-Docker deployment: Coming Soon.
+- Windows signed/verified public release and Docker multi-architecture publishing/security CI: Coming Soon.
 
 ## Architecture decision
 

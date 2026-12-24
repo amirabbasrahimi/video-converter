@@ -1,0 +1,34 @@
+services:
+  video-converter-web:
+    build:
+      context: .
+      target: web
+    image: video-converter-web:0.4.0
+    container_name: video-converter-web
+    init: true
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      VIDEO_CONVERTER_DOCKER: "1"
+      VIDEO_CONVERTER_ALLOWED_ROOTS: "/input:/output"
+      VIDEO_CONVERTER_WEB_JOB_DIR: "/tmp/video-converter-jobs"
+      VIDEO_CONVERTER_MAX_UPLOAD_BYTES: "1073741824"
+      VIDEO_CONVERTER_MAX_TOTAL_UPLOAD_BYTES: "1610612736"
+    volumes:
+      - ./input:/input:ro
+      - ./output:/output
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=2g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
