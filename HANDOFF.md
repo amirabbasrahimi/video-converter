@@ -11,7 +11,7 @@ https://github.com/amirabbasrahimi/video-converter
 
 Branch: main
 
-Latest known implementation commit before this handoff document: e630f24.
+Latest code commit: e86d65e.
 
 ## Run
 Requirements: Python 3.10+, Tkinter, FFmpeg and FFprobe on PATH.

@@ -36,13 +36,18 @@ Create a lightweight, open-source desktop application that accepts common video 
 - GitHub Actions run 51640263092: passed (lint, tests, compile).
 - GitHub Actions run 51640113198: initial failure due Ruff findings; fixed in commit bfb7407.
 - GitHub Actions run 51640347391: passed after updating Actions versions to Node 24-compatible releases.
+- GitHub Actions run 51640645100: failed on a Ruff integer-cast rule after the slider variable changed to DoubleVar; corrected in e86d65e.
+- GitHub Actions run 51640742443: passed after the final quality-slider correction (Ruff, unit tests, compile).
+- UI follow-up: changed the quality control to DoubleVar with integer snapping and supplied the file-dialog video filters as a Tcl pattern list.
 - Local Ruff installation was not possible because the host package index connection failed; Ruff was executed successfully by GitHub Actions.
-- Git status was clean after publication at the last check before this documentation commit.
+- Git status was clean after the final code push; documentation updates are being committed with this revision.
 
 ### Git history
 - 58e3486 — feat: add desktop video compression app
 - bfb7407 — fix: satisfy CI lint checks
 - e630f24 — ci: update GitHub Actions to Node 24 releases
+- 0b43397 — fix: handle quality slider and file filters correctly
+- e86d65e — fix: satisfy slider lint rule
 
 ### Known limitations / follow-up
 - CRF is quality-based, not a guaranteed target file size.
