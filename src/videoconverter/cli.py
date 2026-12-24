@@ -6,8 +6,12 @@ import sys
 from pathlib import Path
 
 from .core import (
-    EncodeSettings, VIDEO_EXTENSIONS, build_ffmpeg_command, find_binary,
-    output_path_for, probe_duration,
+    VIDEO_EXTENSIONS,
+    EncodeSettings,
+    build_ffmpeg_command,
+    find_binary,
+    output_path_for,
+    probe_duration,
 )
 
 

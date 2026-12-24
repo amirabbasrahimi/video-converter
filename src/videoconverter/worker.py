@@ -7,8 +7,12 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from .core import (
-    ConversionJob, EncodeSettings, build_ffmpeg_command, find_binary,
-    output_path_for, probe_duration,
+    ConversionJob,
+    EncodeSettings,
+    build_ffmpeg_command,
+    find_binary,
+    output_path_for,
+    probe_duration,
 )
 
 

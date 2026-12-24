@@ -3,7 +3,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from videoconverter.core import (
-    EncodeSettings, build_ffmpeg_command, format_bytes, output_path_for, safe_output_stem,
+    EncodeSettings,
+    build_ffmpeg_command,
+    format_bytes,
+    output_path_for,
+    safe_output_stem,
 )
 
 

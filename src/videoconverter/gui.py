@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import APP_NAME, __version__
-from .core import ConversionJob, EncodeSettings, VIDEO_EXTENSIONS, format_bytes
+from .core import VIDEO_EXTENSIONS, ConversionJob, EncodeSettings, format_bytes
 from .worker import ConversionWorker
 
 
