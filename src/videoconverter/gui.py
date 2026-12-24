@@ -29,7 +29,6 @@ from . import APP_NAME, __version__
 from .core import VIDEO_EXTENSIONS, ConversionJob, EncodeSettings, format_bytes
 from .worker import ConversionWorker
 
-
 DARK_STYLE = """
 QWidget { background: #171a21; color: #e8eaf0; font-size: 13px; }
 QMainWindow { background: #171a21; }
