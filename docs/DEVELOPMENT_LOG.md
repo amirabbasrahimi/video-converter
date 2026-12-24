@@ -231,3 +231,18 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - GitHub Actions artifact download preserves the source `dist/` and `dist-installer/` directories. The first publish attempt failed because `sha256sum *` was run on directories.
 - Corrected release publishing to flatten downloaded artifact files into `release-files/`, assert all three expected files exist, generate SHA256SUMS over files, and publish `release-files/*`.
 - Next attempt is `v0.4.0-rc.3`; RC.2 tag must be removed before retagging. No GitHub Release was created from RC.2 because publish failed before the release action.
+
+
+## Final release verification — 2026-12-24
+
+- Published GitHub prerelease: **VideoConverter v0.4.0-rc.3**.
+- Release URL: https://github.com/amirabbasrahimi/video-converter/releases/tag/v0.4.0-rc.3
+- Published assets (all present and uploaded):
+  - `VideoConverter-Setup-0.4.0.exe` — Windows installer, 234,517,728 bytes.
+  - `VideoConverter-Portable-Windows-x64.zip` — Windows portable, 354,354,303 bytes.
+  - `video-converter_0.4.0_amd64.deb` — Ubuntu 24.04 amd64 package, 233,596,708 bytes.
+  - `SHA256SUMS` — downloaded and inspected; contains checksums for all three distributables.
+- Hosted release workflow run `51664465402` completed successfully: Docker Web build and real multipart upload/trim/two-pass conversion smoke test; Debian build, package metadata inspection, install and offscreen launch; Windows installer build, silent installation and portable archive inspection; release asset upload.
+- Final artifact upload step and GitHub Release action both passed.
+- GitHub PRs #1, #2 and #3 are merged into main. Main contains release workflow, packaging, Web features and final artifact flattening.
+- Current limitations disclosed in release notes/roadmap: desktop UI parity is deferred; output-size estimation remains heuristic; target-size mode has no resolution-aware feasible-range slider/preflight warning; Debian upgrade/uninstall, arm64, macOS and code signing are not verified. Release remains a prerelease, not a stable 0.4.0.

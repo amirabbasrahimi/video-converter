@@ -122,7 +122,7 @@ Docker Compose is also provided in docker-compose.yml. Set UID and GID to your h
 
 ## Downloads
 
-The GitHub Release contains the Windows installer, Windows portable ZIP and Ubuntu 24.04 amd64 Debian package.
+The current test release is **v0.4.0-rc.3**: [Open the GitHub Release](https://github.com/amirabbasrahimi/video-converter/releases/tag/v0.4.0-rc.3). It contains the Windows installer, Windows portable ZIP, Ubuntu 24.04 amd64 Debian package and SHA256SUMS.
 
 On Ubuntu 24.04 (amd64), install the Debian package with:
 
@@ -132,7 +132,7 @@ sudo apt install ./video-converter_0.4.0_amd64.deb
 
 On Windows, run `VideoConverter-Setup-0.4.0.exe` or extract `VideoConverter-Portable-Windows-x64.zip` and launch `VideoConverter.exe`.
 
- Windows packages include the Python runtime, PySide6 and FFmpeg/FFprobe binaries. Linux package bundles the application and declares FFmpeg and required system libraries as dependencies.
+Windows packages include the Python runtime, PySide6 and FFmpeg/FFprobe binaries. Linux package bundles the application and declares FFmpeg and required system libraries as dependencies.
 
 Download the matching file from the repository **Releases** page. Verify `SHA256SUMS` before installation. Windows builds must be produced on Windows; PyInstaller is not a cross-compiler.
 

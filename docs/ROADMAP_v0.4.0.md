@@ -6,18 +6,20 @@ Implementation target: Web UI + shared FFmpeg core first. Desktop UI parity is e
 
 ## Approved for v0.4.0
 
-1. Output container selection: MP4, MKV, MOV, WebM, AVI. Present only codec/container combinations supported by the selected encoder and muxer. Keep the current H.264/H.265 defaults where compatible.
-2. Trim before encode: start/end time controls, validation, duration preview, FFmpeg seek/trim integration. Do not re-encode outside the selected interval.
-3. Processing telemetry: elapsed time, ETA (only after a stable estimate exists), current FPS/speed, output bytes, per-file and overall progress.
-4. Output-size estimation: show a range with an explicit confidence/approximation label; do not imply an exact prediction. Base it on probed stream metadata and/or a bounded sample encode, then compare actual output after completion.
-5. Target-size mode: user-selectable target size and a slider constrained by a conservative, resolution/duration/codec-aware feasible range. Calculate video bitrate after audio and container overhead. Use two-pass encoding where supported; clearly warn when a target is not realistically achievable or quality would be severely degraded.
-6. Local diagnostics: accessible Logs & Monitoring panel, timestamped application/job events, FFmpeg stderr excerpts, encoder progress metrics, clear errors, exportable logs, bounded/rotated log storage. Keep logs local and do not expose secrets or full uploaded media.
+Implementation status at RC.3: core Web workflows and packaging are implemented and hosted-smoke-tested; the remaining gaps below are explicitly deferred.
+
+1. **Implemented:** MP4, MKV, MOV, AVI and WebM output with H.264/H.265/VP9 compatibility restrictions.
+2. **Implemented:** trim start/end controls, validation against probed source duration, and FFmpeg seek/trim integration. A separate duration preview is not yet implemented.
+3. **Implemented:** elapsed time, ETA after progress is stable, FPS/speed, actual output bytes, per-file and overall progress.
+4. **Partially implemented:** show an explicitly approximate range and actual size. Current estimator uses input size, duration, trim range and codec heuristics; it is not yet based on stream-level bitrate metadata or sample encoding and must not be treated as a reliable prediction.
+5. **Partially implemented:** numeric target-size input, audio/container overhead calculation, two-pass encoding and post-encode deviation warning. A resolution-aware feasible-range slider and preflight quality-degradation warning remain follow-up work; exact output bytes are not guaranteed.
+6. **Implemented:** collapsible Logs & Monitoring panel, timestamped job events and FFmpeg error excerpts, encoder progress metrics, exportable logs and bounded rotating local storage. Logs do not include media contents.
 
 ## Packaging and deployment
 
-- Debian package (.deb): approved. Build an amd64 package first for Ubuntu 24.04, with explicit dependencies and desktop launcher/icon; verify install, launch, upgrade/uninstall on a clean VM before publishing. Evaluate arm64 separately.
-- Docker: maintain two explicit targets: headless CLI (default) and optional Web. Web must publish loopback only, use explicit read-only input and writable output mounts, non-root execution, dropped capabilities, read-only root filesystem, bounded temporary storage and configurable allowed roots. Native remains recommended for ordinary desktop users. Docker is optional.
-- Windows and Debian: build installer, portable ZIP and amd64 .deb in the release workflow; publish all three assets plus SHA256SUMS only when both platform jobs pass. Treat first release as a prerelease until clean-machine testing is complete.
+- Debian package (.deb): **RC.3 built and install/offscreen-start smoke-tested** on Ubuntu 24.04 amd64. Upgrade/uninstall and arm64 remain unverified.
+- Docker: **RC.3 Web target built and exercised** with loopback-only publishing, explicit read-only input/writable output mounts, non-root execution, dropped capabilities, read-only root filesystem, bounded temporary storage and configurable allowed roots. CLI remains the default target. Docker is optional.
+- Windows and Debian: **RC.3 published** with installer, portable ZIP, amd64 .deb and SHA256SUMS after Windows silent-install, Debian install/launch and Docker conversion jobs passed. This remains a prerelease; code signing and broader clean-machine validation remain outstanding.
 - macOS native packages, signing/notarization and Apple Silicon/Intel verification: Coming Soon.
 - Windows signed/verified public release and Docker multi-architecture publishing/security CI: Coming Soon.
 
