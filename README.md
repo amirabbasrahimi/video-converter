@@ -73,6 +73,8 @@ The GitHub release workflow builds on Windows and publishes:
 
 Both packages include the Python runtime, PySide6 and FFmpeg/FFprobe binaries. The workflow currently uploads reviewable CI artifacts; public release publication is intentionally gated on verifying third-party licensing and notices. Windows builds must be produced on Windows; PyInstaller is not a cross-compiler.
 
+To download the latest successful build, open the repository's **Actions → Windows packages** workflow, select its successful run, and download the **VideoConverter-Windows-x64** artifact. It contains the installer and portable ZIP.
+
 ## macOS
 
 **Coming soon.** The application and UI are designed around PySide6 and a shared Python/FFmpeg core. macOS packaging, signing/notarization and Apple Silicon/Intel validation remain future work.
