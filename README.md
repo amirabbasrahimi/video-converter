@@ -80,6 +80,7 @@ Docker is optional and useful for reproducible headless conversion, automation, 
 
 ~~~bash
 mkdir -p input output
+export VIDEO_UID="$(id -u)" VIDEO_GID="$(id -g)"
 docker compose -f docker-compose.web.yml up --build -d
 ~~~
 

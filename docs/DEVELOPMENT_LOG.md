@@ -189,3 +189,14 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Added configurable allowed filesystem roots and container-aware health metadata; host file-manager open action is disabled in Docker mode.
 - Added docs/INSTALLATION.md and linked it from README. Guide documents native Linux, local Web, Docker Web/CLI, Windows workflow artifact download, usage, troubleshooting and security.
 - Updated v0.4 roadmap. Validation status must be refreshed after Docker build and runtime tests.
+
+
+## Verification update — 2026-12-24
+
+- Docker Engine 29.10.2 and Compose v5.8.1 are available on the development host.
+- `docker compose -f docker-compose.web.yml config --quiet` passed after adding host UID/GID mapping and healthcheck.
+- `python3 -m compileall -q src tests` passed.
+- `python -m unittest tests.test_video_converter -v`: 8/8 core tests passed.
+- Full suite is not green/complete in this environment: `PySide6` is missing for GUI tests and `httpx` is missing for FastAPI TestClient tests. Ruff is also not installed.
+- Docker image build was started but interrupted after Debian package downloads progressed very slowly; no image or live-container smoke test was produced. Do not mark Docker Web as build-verified yet.
+- The GitHub branch was pushed; latest follow-up changes to Compose UID/GID mapping and guide commands are being committed/pushed next.
