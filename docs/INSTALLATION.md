@@ -1,6 +1,9 @@
 # VideoConverter — Installation and Usage
+# VideoConverter — Installation and Usage
 
 Docker is optional. Choose native desktop, local Web, Docker Web, or headless CLI.
+
+Current test release: [VideoConverter v0.4.0-rc.3](https://github.com/amirabbasrahimi/video-converter/releases/tag/v0.4.0-rc.3).
 
 ## Linux — Native Desktop
 
