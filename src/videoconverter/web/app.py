@@ -15,6 +15,7 @@ import webbrowser
 from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -242,17 +243,17 @@ async def browse_directories(path: str | None = None):
 
 @app.post("/api/jobs")
 async def create_job(
-    files: list[UploadFile] = File(...),
-    output_dir: str = Form(...),
-    output_names: str = Form("[]"),
-    codec: str = Form("h264"),
-    quality: int = Form(23),
-    preset: str = Form("medium"),
-    container: str = Form("mp4"),
-    trim_start: float = Form(0),
-    trim_end: float | None = Form(None),
-    mode: str = Form("quality"),
-    target_size_mb: float | None = Form(None),
+    files: Annotated[list[UploadFile], File()],
+    output_dir: Annotated[str, Form()],
+    output_names: Annotated[str, Form()] = "[]",
+    codec: Annotated[str, Form()] = "h264",
+    quality: Annotated[int, Form()] = 23,
+    preset: Annotated[str, Form()] = "medium",
+    container: Annotated[str, Form()] = "mp4",
+    trim_start: Annotated[float, Form()] = 0,
+    trim_end: Annotated[float | None, Form()] = None,
+    mode: Annotated[str, Form()] = "quality",
+    target_size_mb: Annotated[float | None, Form()] = None,
 ):
     if not files:
         raise HTTPException(400, "Add at least one video.")
@@ -580,9 +581,15 @@ async def open_output(payload: OpenOutputRequest):
         if platform.system() == "Windows":
             os.startfile(str(directory))  # type: ignore[attr-defined]
         elif platform.system() == "Darwin":
-            subprocess.Popen(["open", str(directory)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            await asyncio.to_thread(
+                subprocess.Popen, ["open", str(directory)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
         else:
-            subprocess.Popen(["xdg-open", str(directory)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            await asyncio.to_thread(
+                subprocess.Popen, ["xdg-open", str(directory)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
     except OSError as exc:
         raise HTTPException(500, f"Could not open the output folder: {exc}") from exc
     return {"status": "ok"}

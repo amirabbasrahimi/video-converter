@@ -6,10 +6,10 @@ from videoconverter.core import (
     EncodeSettings,
     build_ffmpeg_command,
     build_two_pass_commands,
-    target_video_bitrate,
     format_bytes,
     output_path_for,
     safe_output_stem,
+    target_video_bitrate,
 )
 
 
