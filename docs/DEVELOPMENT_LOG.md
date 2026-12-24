@@ -45,10 +45,14 @@
 - Linux desktop installation script has not been executed because PySide6 cannot be downloaded on this host.
 
 ### External research sources
+- HandBrake's official queue guide documents adding multiple jobs, reviewing/editing them and starting the queue. The folder import behavior also ignores nested subfolders.
+- Shutter Encoder's official documentation describes render queues, output destinations and filename prefix/suffix customization. These patterns informed the queue-first UI and explicit output naming.
+- Qt for Python's official deployment guide recommends pyside6-deploy for optimized cross-platform packaging, while listing PyInstaller among supported alternatives. Current Windows automation keeps the PyInstaller path because its standalone and installer build were verified; evaluate pyside6-deploy/Nuitka for the future macOS track.
+
 - HandBrake queue: https://github.com/HandBrake/HandBrake-docs/blob/master/source/docs/en/latest/advanced/queue.markdown
 - Shutter Encoder: https://www.shutterencoder.com/
 - Qt for Python: https://doc.qt.io/qtforpython-6/
-- Qt deployment: https://doc.qt.io/qtforpython-6/deployment/deployment-index.html
+- Qt deployment: https://doc.qt.io/qtforpython-6/deployment/index.html
 - PyInstaller: https://pyinstaller.org/en/latest/index.html
 
 ### Known risks / follow-up
