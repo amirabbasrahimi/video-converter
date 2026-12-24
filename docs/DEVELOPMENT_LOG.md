@@ -164,3 +164,18 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Local commit created: ecb3c8a (feat: add local web interface and fix Linux installer).
 - Branch main is one commit ahead of origin/main. No remote push or public release was performed.
 - Runtime verification remains pending until FastAPI/Uvicorn/python-multipart are installed on the host.
+
+
+## Session: 2026-12-24 — v0.4.0 roadmap approval and packaging assessment
+
+- User provided a screenshot showing successful local conversion of a 214 MB MKV to a 114 MB MP4 and confirmed a log file was added.
+- Inspected current repository state: main was clean and two local commits ahead of origin/main.
+- Confirmed current Dockerfile/Compose provide headless CLI only; no web-service container entrypoint/volume contract exists.
+- Confirmed Windows Actions workflow defines both Inno Setup installer and portable ZIP outputs, but the workflow/artifacts and clean-machine installation were not verified in this session.
+- Confirmed Ubuntu 24.04 host has dpkg-deb and the system FastAPI/Uvicorn/python-multipart packages installed; Debian packaging is technically feasible.
+- Approved v0.4.0 scope: output format selection, trim, elapsed time/ETA, estimated output size, target-size mode with feasibility constraints, local logs/monitoring, and a Debian amd64 package for Ubuntu 24.04.
+- Deferred to Coming Soon: native macOS packaging/signing, Dockerized Web edition, and verified/published Windows release.
+- Rust rewrite rejected for now: FFmpeg is the encoding bottleneck; no profiling evidence justifies a rewrite.
+- Created feature branch feat/v0.4-processing-workflow from current local HEAD. No remote push.
+- Fixed missing import os in tests/test_web.py, where os.name was referenced.
+- Detailed decisions recorded in docs/ROADMAP_v0.4.0.md.

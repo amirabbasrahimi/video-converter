@@ -107,9 +107,13 @@ Both packages include the Python runtime, PySide6 and FFmpeg/FFprobe binaries. T
 
 To download the latest successful build, open the repository's **Actions → Windows packages** workflow, select its successful run, and download the **VideoConverter-Windows-x64** artifact. It contains the installer and portable ZIP.
 
-## macOS
+## Coming soon
 
-**Coming soon.** The application and UI are designed around PySide6 and a shared Python/FFmpeg core. macOS packaging, signing/notarization and Apple Silicon/Intel validation remain future work.
+- **macOS native app:** packaging, signing/notarization and Apple Silicon/Intel validation.
+- **Windows public release:** clean-machine verification and release publication for the installer and portable package. The GitHub Actions build workflow is already defined.
+- **Dockerized Web edition:** optional container deployment; the existing Docker workflow currently supports headless CLI conversion.
+
+The approved v0.4.0 feature scope is tracked in docs/ROADMAP_v0.4.0.md.
 
 ## Quality notes
 

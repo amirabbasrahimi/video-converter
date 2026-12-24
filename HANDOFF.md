@@ -83,3 +83,14 @@ The corrected script now expands BASH_SOURCE, PYTHON_BIN, XDG_DATA_HOME and HOME
 ## Git revision
 
 Local commit: ecb3c8a — feat: add local web interface and fix Linux installer. The commit is on main and has not been pushed to origin.
+
+
+## User-approved v0.4.0 roadmap (2026-12-24)
+
+See docs/ROADMAP_v0.4.0.md. Approved capabilities: output container selection, trim start/end, elapsed time and ETA, output-size estimation, target-size mode with feasibility bounds/two-pass encoding, and local Logs & Monitoring. A Debian amd64 package for Ubuntu 24.04 is also approved for implementation and clean-VM verification.
+
+Docker status clarified: the existing Dockerfile/Compose support headless CLI only; the Web edition is not containerized. Windows installer and portable ZIP build definitions already exist in GitHub Actions, but successful current artifacts and clean-Windows installation are not yet verified. macOS native packaging/signing, Dockerized Web mode, and verified public Windows release remain Coming Soon.
+
+Rust rewrite is not approved or recommended for v0.4.0; retain the shared Python/FFmpeg architecture and reconsider only after profiling.
+
+The user supplied a screenshot showing one successful local conversion: MKV 214 MB to MP4 114 MB, with the completed state visible. This is user-provided runtime evidence for that conversion, not a substitute for automated regression tests.
