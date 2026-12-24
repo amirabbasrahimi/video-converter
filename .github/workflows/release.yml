@@ -162,9 +162,14 @@ jobs:
           pattern: release-*
           path: release-assets
           merge-multiple: true
-      - name: Generate checksums
+      - name: Prepare release files and checksums
         run: |
-          cd release-assets
+          mkdir -p release-files
+          find release-assets -type f -exec cp {} release-files/ \;
+          cd release-files
+          test -s VideoConverter-Setup-0.4.0.exe
+          test -s VideoConverter-Portable-Windows-x64.zip
+          test -s video-converter_0.4.0_amd64.deb
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
@@ -174,4 +179,4 @@ jobs:
           generate_release_notes: true
           append_body: true
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
-          files: release-assets/*
+          files: release-files/*
