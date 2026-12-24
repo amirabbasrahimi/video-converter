@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   files: [], jobId: null, uploadXhr: null, busy: false, polling: false,
   currentFolder: null, currentFolderWritable: false, toastTimer: null,
-  containerized: false, trimEditingIndex: null, trimPreviewUrl: null,
+  containerized: false, ffmpegAvailable: false, trimEditingIndex: null, trimPreviewUrl: null,
   trimDuration: 0, trimStart: 0, trimEnd: 0, trimMetadataReady: false,
 };
 const VIDEO_EXTENSIONS = new Set([
@@ -34,6 +34,62 @@ function formatTime(value) {
   const pad = (part) => String(part).padStart(2, "0");
   return (hours ? pad(hours) + ":" : "") + pad(minutes) + ":" + pad(seconds) + "." + fraction;
 }
+function readVideoDuration(file) {
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    let settled = false;
+    const finish = (duration) => {
+      if (settled) return;
+      settled = true;
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(duration) && duration > 0 ? duration : null);
+    };
+    video.preload = "metadata";
+    video.onloadedmetadata = () => finish(video.duration);
+    video.onerror = () => finish(null);
+    video.src = url;
+  });
+}
+function estimateFileSize(item) {
+  const codec = $("codec").value;
+  const quality = Number($("quality").value);
+  const preset = $("preset").value;
+  const base = { h264: [0.45, 0.95, 23], h265: [0.30, 0.80, 28], vp9: [0.30, 0.85, 32] }[codec];
+  if (!base) return null;
+  let durationRatio = 1;
+  if (item.sourceDuration && item.trimEnd !== null) {
+    durationRatio = Math.max(0, Math.min(1, (item.trimEnd - item.trimStart) / item.sourceDuration));
+  }
+  const presetFactor = { ultrafast: 1.35, veryfast: 1.20, fast: 1.10, medium: 1, slow: 0.94, slower: 0.90 }[preset] || 1;
+  const crfFactor = Math.pow(2, (base[2] - quality) / 6);
+  const sourceBytes = item.file.size * durationRatio;
+  return [
+    Math.max(1, Math.round(sourceBytes * base[0] * crfFactor * presetFactor)),
+    Math.max(1, Math.round(sourceBytes * base[1] * crfFactor * presetFactor)),
+  ];
+}
+function updateSizeEstimates() {
+  const estimates = state.files.map(estimateFileSize).filter(Boolean);
+  if (!estimates.length) {
+    $("size-estimate").textContent = "Add a video to estimate the output size.";
+    return;
+  }
+  const low = estimates.reduce((sum, range) => sum + range[0], 0);
+  const high = estimates.reduce((sum, range) => sum + range[1], 0);
+  const ready = state.files.filter((item) => item.sourceDuration).length;
+  $("size-estimate").replaceChildren();
+  const strong = document.createElement("strong");
+  strong.textContent = "Estimated total: " + formatBytes(low) + "–" + formatBytes(high);
+  const small = document.createElement("small");
+  small.textContent = (ready === state.files.length
+    ? "Based on the selected videos, trim ranges, codec, CRF and preset."
+    : "Preliminary estimate from source file sizes; duration metadata is not available for every file.")
+    + " Actual output varies with scene complexity, resolution and audio.";
+  $("size-estimate").append(strong, small);
+}
 function reportClientError(message, details = {}) {
   const payload = {
     level: "error",
@@ -58,7 +114,7 @@ function notify(message, error = false) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  $("start-conversion").disabled = busy || state.files.length === 0 || !$("output-dir").value.trim();
+  $("start-conversion").disabled = busy || !state.ffmpegAvailable || state.files.length === 0 || !$("output-dir").value.trim();
   ["codec", "container", "preset", "quality", "mode", "target-size", "browse-folder", "file-input", "choose-files", "clear-queue", "output-dir"].forEach((id) => { $(id).disabled = busy; });
   document.querySelectorAll(".name-input, .remove-file, .trim-open").forEach((el) => { el.disabled = busy; });
 }
@@ -75,9 +131,14 @@ function addFiles(fileList) {
     if (!VIDEO_EXTENSIONS.has(extension(file.name))) continue;
     const duplicate = state.files.some((item) => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified);
     if (duplicate) continue;
-    state.files.push({
+    const item = {
       file, outputName: stem(file.name) + "_compressed", status: "Queued",
-      trimStart: 0, trimEnd: null, trimDuration: null,
+      trimStart: 0, trimEnd: null, trimDuration: null, sourceDuration: null,
+    };
+    state.files.push(item);
+    readVideoDuration(file).then((duration) => {
+      item.sourceDuration = duration;
+      renderQueue();
     });
     added += 1;
   }
@@ -100,9 +161,12 @@ function renderQueue() {
     const title = document.createElement("div"); title.className = "file-title"; title.textContent = item.file.name; title.title = item.file.name;
     const subtitle = document.createElement("div"); subtitle.className = "file-subtitle";
     const formatLabel = extension(item.file.name).replace(".", "").toUpperCase() || "VIDEO";
-    subtitle.textContent = item.trimStart > 0 || item.trimEnd !== null
-      ? formatLabel + " · Trim " + formatTime(item.trimStart || 0) + "–" + (item.trimEnd === null ? "End" : formatTime(item.trimEnd))
-      : formatLabel;
+    const trimLabel = item.trimStart > 0 || item.trimEnd !== null
+      ? " · Trim " + formatTime(item.trimStart || 0) + "–" + (item.trimEnd === null ? "End" : formatTime(item.trimEnd))
+      : "";
+    const estimate = estimateFileSize(item);
+    const estimateLabel = estimate ? " · Est. " + formatBytes(estimate[0]) + "–" + formatBytes(estimate[1]) : "";
+    subtitle.textContent = formatLabel + trimLabel + estimateLabel;
     labels.append(title, subtitle); fileName.append(chip, labels); nameCell.append(fileName);
 
     const sizeCell = document.createElement("td"); sizeCell.className = "muted"; sizeCell.textContent = formatBytes(item.file.size);
@@ -133,6 +197,7 @@ function renderQueue() {
     row.append(nameCell, sizeCell, outputCell, statusCell, actionCell); body.append(row);
   });
   setBusy(state.busy || Boolean(state.jobId));
+  updateSizeEstimates();
 }
 function updateTrimUi() {
   if (!state.trimMetadataReady || !state.trimDuration) return;
@@ -489,7 +554,8 @@ function initEvents() {
   $("folder-cancel").addEventListener("click", () => $("folder-dialog").close());
   $("root-list").addEventListener("change", (event) => loadDirectory(event.target.value).catch((error) => notify(error.message, true)));
   $("select-folder").addEventListener("click", () => { $("output-dir").value = state.currentFolder; $("folder-dialog").close(); setBusy(state.busy || Boolean(state.jobId)); });
-  $("quality").addEventListener("input", updateQualityLabel);
+  $("quality").addEventListener("input", () => { updateQualityLabel(); renderQueue(); });
+  $("preset").addEventListener("change", renderQueue);
   $("container").addEventListener("change", () => {
     if ($("container").value === "webm") $("codec").value = "vp9";
     else if ($("codec").value === "vp9") $("codec").value = "h264";
@@ -502,6 +568,7 @@ function initEvents() {
     $("quality").min = $("codec").value === "vp9" ? "0" : "18";
     $("quality").value = $("codec").value === "h265" ? "28" : $("codec").value === "vp9" ? "32" : "23";
     updateQualityLabel();
+    renderQueue();
   });
   $("mode").addEventListener("change", () => {
     const target = $("mode").value === "target";
@@ -558,12 +625,16 @@ function initEvents() {
   $("open-output").addEventListener("click", openOutputFolder);
 }
 async function initialize() {
-  initEvents(); updateQualityLabel();
+  initEvents(); updateQualityLabel(); setBusy(false);
   $("mode").dispatchEvent(new Event("change"));
   try {
     const health = await api("/api/health");
     $("version").textContent = "v" + health.version;
     state.containerized = Boolean(health.containerized);
+    state.ffmpegAvailable = Boolean(health.ffmpeg_available && health.ffprobe_available);
+    if (!state.ffmpegAvailable) {
+      notify("FFmpeg and FFprobe are required. Install both executables and ensure they are available on PATH.", true);
+    }
     const directories = await api("/api/directories");
     const videos = directories.directories.find((entry) => entry.name === "Videos");
     const containerOutput = directories.roots.find((entry) => entry.path === "/output");

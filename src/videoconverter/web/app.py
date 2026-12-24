@@ -37,10 +37,25 @@ from ..core import (
     target_video_bitrate,
 )
 
+def _user_data_directory(kind: str) -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get(
+            "LOCALAPPDATA" if kind == "cache" else "APPDATA",
+            Path.home() / "AppData" / ("Local" if kind == "cache" else "Roaming"),
+        ))
+        return base / "VideoConverter" / ("Cache" if kind == "cache" else "State")
+    if platform.system() == "Darwin":
+        base = Path.home() / "Library" / ("Caches" if kind == "cache" else "Application Support")
+        return base / "VideoConverter"
+    variable = "XDG_CACHE_HOME" if kind == "cache" else "XDG_STATE_HOME"
+    default = Path.home() / (".cache" if kind == "cache" else ".local/state")
+    return Path(os.environ.get(variable, default)).expanduser() / "video-converter"
+
+
 logger = logging.getLogger("videoconverter.web")
 LOG_DIR = Path(os.environ.get(
     "VIDEO_CONVERTER_LOG_DIR",
-    Path.home() / ".local" / "share" / "video-converter" / "logs",
+    _user_data_directory("state") / "logs",
 )).expanduser()
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 if not logger.handlers:
@@ -64,7 +79,7 @@ if not logger.handlers:
 STATIC_DIR = Path(__file__).parent / "static"
 JOB_ROOT = Path(os.environ.get(
     "VIDEO_CONVERTER_WEB_JOB_DIR",
-    Path.home() / ".cache" / "video-converter" / "web-jobs",
+    _user_data_directory("cache") / "web-jobs",
 )).expanduser()
 MAX_UPLOAD_BYTES = int(os.environ.get("VIDEO_CONVERTER_MAX_UPLOAD_BYTES", str(50 * 1024**3)))
 MAX_TOTAL_UPLOAD_BYTES = int(os.environ.get("VIDEO_CONVERTER_MAX_TOTAL_UPLOAD_BYTES", str(100 * 1024**3)))
@@ -115,7 +130,7 @@ def allowed_roots() -> list[Path]:
 
 
 def output_roots() -> list[Path]:
-    """Return only writable roots that the output-folder picker may select."""
+    """Return browse roots; native mode checks write permission on the final folder."""
     if is_containerized():
         configured = os.environ.get("VIDEO_CONVERTER_OUTPUT_ROOTS", "/output")
         candidates = [
@@ -123,8 +138,13 @@ def output_roots() -> list[Path]:
             for value in configured.split(os.pathsep)
             if value.strip()
         ]
+    elif os.name == "nt":
+        import string
+        candidates = [Path(letter + ":\\") for letter in string.ascii_uppercase]
     else:
-        candidates = allowed_roots()
+        # Native local mode may browse the complete filesystem. Selection and
+        # conversion still require write+execute permission on the final folder.
+        candidates = [Path("/")]
 
     roots: list[Path] = []
     for candidate in candidates:
@@ -132,12 +152,11 @@ def output_roots() -> list[Path]:
             resolved = candidate.resolve(strict=True)
         except OSError:
             continue
-        if (
-            resolved.is_dir()
-            and os.access(resolved, os.W_OK | os.X_OK)
-            and resolved not in roots
-        ):
-            roots.append(resolved)
+        if not resolved.is_dir() or resolved in roots:
+            continue
+        if is_containerized() and not os.access(resolved, os.W_OK | os.X_OK):
+            continue
+        roots.append(resolved)
     return roots
 
 
@@ -263,7 +282,20 @@ async def index():
 @app.get("/api/health")
 async def health():
     containerized = os.environ.get("VIDEO_CONVERTER_DOCKER", "").lower() in {"1", "true", "yes"}
-    return {"status": "ok", "version": __version__, "local_only": True, "containerized": containerized}
+    available = {}
+    for executable in ("ffmpeg", "ffprobe"):
+        try:
+            find_binary(executable)
+            available[executable + "_available"] = True
+        except RuntimeError:
+            available[executable + "_available"] = False
+    return {
+        "status": "ok",
+        "version": __version__,
+        "local_only": True,
+        "containerized": containerized,
+        **available,
+    }
 
 
 def _log_files() -> list[Path]:
@@ -333,7 +365,8 @@ async def browse_directories(path: str | None = None):
         logger.error("No writable output roots are available.")
         raise HTTPException(500, "No writable output folders are available. Check the Docker output mount permissions.")
     if path is None or not path.strip():
-        current = roots[0]
+        preferred = Path.home().resolve()
+        current = preferred if path_is_allowed(preferred, roots) else roots[0]
     else:
         try:
             current = Path(path).expanduser().resolve(strict=True)
@@ -348,7 +381,10 @@ async def browse_directories(path: str | None = None):
             try:
                 if entry.is_dir() and not entry.is_symlink():
                     resolved = entry.resolve(strict=True)
-                    if path_is_allowed(resolved, roots):
+                    if (
+                        path_is_allowed(resolved, roots)
+                        and os.access(resolved, os.R_OK | os.X_OK)
+                    ):
                         directories.append({
                             "name": entry.name,
                             "path": str(resolved),
@@ -547,7 +583,8 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
                     raise ValueError("Trim end must be greater than trim start.")
                 low, high = estimate_output_size_range(
                     item["input_size"], source_duration, file_settings.codec,
-                    file_settings.trim_start, trim_end,
+                    file_settings.trim_start, trim_end, file_settings.quality,
+                    file_settings.preset,
                 )
                 item["estimated_size_min"] = low
                 item["estimated_size_max"] = high

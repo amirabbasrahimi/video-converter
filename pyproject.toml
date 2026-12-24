@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "video-converter"
 version = "0.4.0"
-description = "A cross-platform desktop video compressor powered by FFmpeg"
+description = "A cross-platform local-first video converter with a browser interface powered by FFmpeg"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }

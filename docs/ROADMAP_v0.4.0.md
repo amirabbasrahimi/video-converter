@@ -1,36 +1,54 @@
 # VideoConverter Roadmap — v0.4.0
 
-Decision date: 2026-12-24
-Baseline: v0.3.0 local web edition
-Implementation target: Web UI + shared FFmpeg core first. Desktop UI parity is explicitly deferred to a follow-up; Windows and Debian installers package the current native desktop UI.
+Decision date: 2026-12-25
+Release target: Stable v0.4.0
+Canonical interface: Local Web UI shared by Ubuntu/Linux, Windows and macOS. Docker is optional.
 
-## Approved for v0.4.0
+## Release scope
 
-Implementation status: RC.3 is the published baseline. The visual-trim, output-browser and diagnostics corrections described below are implemented only on the current local fix branch and await user acceptance; they are not published.
+1. **Visual trim — implemented and browser-tested.** Each queued video has its own player-based trim editor, seek controls, independent draggable in/out handles, selected duration and playback clamping. The per-file range reaches the API and FFmpeg for quality and two-pass target-size conversion.
+2. **Output destination — implemented.** Non-Docker local mode can browse the filesystem and select any existing directory writable by the current user. The editable absolute-path field is supported. Docker mode remains intentionally restricted to explicit writable mounts, by default /output.
+3. **Compression defaults and UX — implemented.** MP4, H.264, Medium and CRF 23 are the recommended defaults. Contextual help is available on hover and keyboard focus for format, codec, preset, output mode, target size and CRF.
+4. **Size estimate — implemented as a heuristic range.** The estimate responds to source file size, browser-readable duration, trim range, codec, CRF and preset. It is not a sample encode and cannot promise a final size; scene complexity, source encoding, resolution, frame rate and audio remain material.
+5. **Target size — implemented with limits.** Two-pass encoding targets an approximate file size and reports actual output/deviation. Exact bytes are not guaranteed; extremely small targets may be infeasible.
+6. **Diagnostics — implemented.** Browser errors/rejected promises, API/HTTP errors, job lifecycle, FFprobe stderr and FFmpeg errors are persisted and exportable. Docker logs are host-mounted.
+7. **Cross-platform distribution — release pipeline prepared.** Ubuntu 24.04 .deb, Windows x64 installer/portable ZIP, macOS Apple Silicon and Intel DMG/ZIP, plus SHA256SUMS. The same Web UI is packaged for each platform. FFmpeg is an OS-managed prerequisite: APT on Ubuntu, separately installed on Windows, Homebrew on macOS. macOS artifacts are currently unsigned/not notarized.
 
-1. **Implemented:** MP4, MKV, MOV, AVI and WebM output with H.264/H.265/VP9 compatibility restrictions.
-2. **Implemented in the local fix branch:** per-video visual trim editor with an in-browser player, seek preview, independent start/end timeline handles, selected-segment duration, per-file API ranges and FFmpeg trim integration. Browser-native preview is verified for MP4/H.264 and MKV/H.264.
-3. **Implemented:** elapsed time, ETA after progress is stable, FPS/speed, actual output bytes, per-file and overall progress.
-4. **Partially implemented:** show an explicitly approximate range and actual size. Current estimator uses input size, duration, trim range and codec heuristics; it is not yet based on stream-level bitrate metadata or sample encoding and must not be treated as a reliable prediction.
-5. **Partially implemented:** numeric target-size input, audio/container overhead calculation, two-pass encoding and post-encode deviation warning. A resolution-aware feasible-range slider and preflight quality-degradation warning remain follow-up work; exact output bytes are not guaranteed.
-6. **Implemented in the local fix branch:** collapsible Logs & Monitoring panel, browser JavaScript/API errors, HTTP 4xx/5xx request records, job lifecycle events, FFprobe stderr and FFmpeg failure excerpts, console plus rotating file logs, persistent Docker log mount and export. Logs do not include media contents.
+## Package architecture
 
-## Packaging and deployment
+- Debian package installs the Python Web app and system dependencies; it does not bundle Qt or FFmpeg.
+- Windows and macOS bundles package the Web launcher and Python runtime using PyInstaller; FFmpeg/FFprobe are installed separately.
+- The optional PySide6 native GUI remains available from source, but is not the canonical feature-complete downloadable interface.
+- Docker Web remains a separate deployment target with read-only input, writable output/log mounts, non-root execution and loopback-only publishing.
 
-- Debian package (.deb): **RC.3 built and install/offscreen-start smoke-tested** on Ubuntu 24.04 amd64. Upgrade/uninstall and arm64 remain unverified.
-- Docker: RC.3 initially exposed a PyPI build dependency and output-folder permission issues. The local fix branch now builds from Ubuntu packages without PyPI, restricts the picker to writable `/output` mounts, persists diagnostics under `logs/`, and has passed Docker build, health, browser-folder and conversion smoke tests. Awaiting user acceptance; not published.
-- Windows and Debian: **RC.3 published** with installer, portable ZIP, amd64 .deb and SHA256SUMS after Windows silent-install, Debian install/launch and Docker conversion jobs passed. This remains a prerelease; code signing and broader clean-machine validation remain outstanding.
-- macOS native packages, signing/notarization and Apple Silicon/Intel verification: Coming Soon.
-- Windows signed/verified public release and Docker multi-architecture publishing/security CI: Coming Soon.
+## Verification status
 
-## Architecture decision
+### Local checks completed
 
-Do not rewrite the application in Rust for v0.4.0. FFmpeg performs the expensive codec work, so a Rust rewrite is unlikely to materially improve encode time. It would add bindings, packaging, maintenance and cross-platform build complexity without measured evidence. Keep Python/FastAPI/PySide6 and the shared FFmpeg core. Reconsider Rust only if profiling identifies a Python-bound bottleneck or a specific native integration requirement.
+- Core unit tests: 13/13 passed, including CRF/preset estimate monotonicity and trim scaling.
+- Python compileall, Node syntax check, shell syntax and Compose configuration passed.
+- Debian package built as Architecture: all; package metadata and extracted import/static assets inspected. No PySide6 or FFmpeg binary is bundled.
+- Native local Web server returned healthy status and successfully converted a trimmed video to a writable destination under /tmp, outside the project directory.
+- Docker Web container restarted healthy with the updated UI.
+- Browser E2E passed: dynamic estimate changes with CRF and preset, tooltip content appears on hover, output folder browser navigates to a mounted subfolder, visual trim handles move by mouse, and FFmpeg output duration matches the selected range.
 
-## Scope boundaries
+### Pending CI/release checks
 
-- Implement and validate the approved Web UI + shared-core capabilities first.
-- Do not promise exact target output sizes; use two-pass bitrate targeting and report actual size.
-- Do not claim universal codec/container compatibility; query/probe FFmpeg capabilities and validate combinations.
-- Do not expose the local web service to LAN/Internet.
-- No remote publishing, release tagging or destructive changes without separate authorization.
+- Full FastAPI TestClient suite and Ruff must pass on GitHub Actions. Local installation of httpx/Ruff was blocked by the machine's network proxy; do not mark those local checks as passed.
+- Windows installer/portable build and packaged-launcher smoke test.
+- macOS arm64 and x86_64 app bundle builds and smoke tests.
+- Ubuntu .deb installation test on a clean runner.
+- Docker CI conversion smoke test.
+- GitHub Release publication only after all required jobs pass.
+
+## Known limitations
+
+- Browser preview depends on native browser codec support. MP4/H.264 and MKV/H.264 were verified in Chromium. FFmpeg may support a source that the browser cannot preview.
+- Output-size estimate is a broad heuristic, not a sample transcode or reliable byte prediction.
+- Windows and macOS require a separate FFmpeg/FFprobe installation. macOS app bundles are unsigned and not notarized until signing credentials and notarization are configured.
+- The native PySide6 GUI is not feature-equivalent to the canonical Web interface and is not included in the platform release packages.
+- Docker folder browsing is restricted to mounted writable locations by design.
+
+## Release gate
+
+Push the reviewed changes to a branch, open a pull request, and wait for CI. After all Windows, Linux, macOS and Docker release jobs pass, merge to main, create tag v0.4.0, and let the release workflow publish the installers and checksums. Do not publish a partial set of platform assets.

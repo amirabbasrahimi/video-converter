@@ -76,7 +76,7 @@
         </div>
         <div class="settings-grid">
           <label class="field">
-            <span class="field-label">OUTPUT FORMAT</span>
+            <span class="field-label field-label-tip">OUTPUT FORMAT <span class="tooltip-trigger" tabindex="0" aria-label="MP4 is recommended for broad compatibility. MKV is flexible; MOV suits Apple workflows; WebM uses VP9; AVI is for legacy devices." data-tooltip="MP4 is recommended for broad compatibility. MKV is flexible; MOV suits Apple workflows; WebM uses VP9; AVI is for legacy devices.">?</span></span>
             <select id="container">
               <option value="mp4" selected>MP4</option>
               <option value="mkv">MKV</option>
@@ -86,7 +86,7 @@
             </select>
           </label>
           <label class="field">
-            <span class="field-label">VIDEO CODEC</span>
+            <span class="field-label field-label-tip">VIDEO CODEC <span class="tooltip-trigger" tabindex="0" aria-label="H.264 works on most devices and is the safest default. H.265 can reduce size but may be less compatible. VP9 is used with WebM." data-tooltip="H.264 works on most devices and is the safest default. H.265 can reduce size but may be less compatible. VP9 is used with WebM.">?</span></span>
             <select id="codec">
               <option value="h264">H.264 · Compatibility</option>
               <option value="h265">H.265 / HEVC</option>
@@ -94,7 +94,7 @@
             </select>
           </label>
           <label class="field">
-            <span class="field-label">ENCODING SPEED</span>
+            <span class="field-label field-label-tip">ENCODING SPEED <span class="tooltip-trigger" tabindex="0" aria-label="Slower presets take longer but usually compress more efficiently. Medium is the recommended balance." data-tooltip="Slower presets take longer but usually compress more efficiently. Medium is the recommended balance.">?</span></span>
             <select id="preset">
               <option value="ultrafast">Ultrafast</option>
               <option value="veryfast">Very fast</option>
@@ -105,14 +105,14 @@
             </select>
           </label>
           <label class="field">
-            <span class="field-label">OUTPUT MODE</span>
+            <span class="field-label field-label-tip">OUTPUT MODE <span class="tooltip-trigger" tabindex="0" aria-label="Quality CRF keeps visual quality consistent. Target size uses two-pass encoding to aim for a chosen file size." data-tooltip="Quality (CRF) keeps visual quality consistent. Target size uses two-pass encoding to aim for a chosen file size.">?</span></span>
             <select id="mode">
               <option value="quality" selected>Quality (CRF)</option>
               <option value="target">Target file size (two-pass)</option>
             </select>
           </label>
           <label id="target-size-field" class="field hidden">
-            <span class="field-label">TARGET SIZE PER VIDEO (MB)</span>
+            <span class="field-label field-label-tip">TARGET SIZE PER VIDEO (MB) <span class="tooltip-trigger" tabindex="0" aria-label="The encoder aims for this size using two passes. Exact size depends on video complexity and may vary." data-tooltip="The encoder aims for this size using two passes. Exact size depends on video complexity and may vary.">?</span></span>
             <input id="target-size" type="number" min="1" max="100000" step="1" value="100">
           </label>
           <div class="trim-feature-note">
@@ -121,14 +121,15 @@
           </div>
           <div class="field quality-field" id="quality-field">
             <div class="quality-heading">
-              <label class="field-label" for="quality">QUALITY (CRF)</label>
+              <label class="field-label field-label-tip" for="quality">QUALITY (CRF) <span class="tooltip-trigger" tabindex="0" aria-label="Lower CRF means higher quality and larger files. Each 6-point increase roughly halves bitrate, but content complexity changes the result." data-tooltip="Lower CRF means higher quality and larger files. Each 6-point increase roughly halves bitrate, but content complexity changes the result.">?</span></label>
               <output id="quality-value" for="quality">23 · Balanced</output>
             </div>
             <input id="quality" type="range" min="18" max="30" step="1" value="23">
-            <div class="range-ends"><span>Higher quality</span><span>Smaller file</span></div>
+            <div class="range-ends"><span>Higher quality · larger file</span><span>Smaller file</span></div>
+            <div id="size-estimate" class="size-estimate" aria-live="polite">Add a video to estimate the output size.</div>
           </div>
         </div>
-        <div class="settings-note"><span class="info-dot">i</span> CRF controls visual quality. Target-size mode uses two-pass encoding; actual size can vary slightly.</div>
+        <div class="settings-note"><span class="info-dot">i</span> <strong>Recommended starting point:</strong> MP4 · H.264 · Medium · CRF 23. Lower CRF preserves more detail and usually creates larger files. Target-size mode uses two-pass encoding; exact size can vary.</div>
       </section>
 
       <section id="progress-panel" class="panel progress-panel hidden" aria-live="polite">

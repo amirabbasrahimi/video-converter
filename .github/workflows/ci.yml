@@ -32,7 +32,15 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -c "from PySide6.QtWidgets import QApplication; from videoconverter.gui import MainWindow; app=QApplication([]); w=MainWindow(); assert w.start_button.isEnabled() is False; w.add_paths([]); print('Qt GUI smoke test passed')"
-      - name: Compile
-        run: python -m compileall -q src tests
+      - name: Static validation
+        run: |
+          python -m compileall -q src tests run_web.py scripts/collect-licenses.py
+          node --check src/videoconverter/web/static/app.js
+          bash -n scripts/build-deb.sh
+          docker compose -f docker-compose.web.yml config --quiet
+      - name: Debian package build
+        run: |
+          ./scripts/build-deb.sh
+          dpkg-deb --info dist/video-converter_*_all.deb
       - name: Docker build
         run: docker build -t video-converter:test .

@@ -32,16 +32,29 @@ class LocalWebTests(unittest.TestCase):
         health = self.client.get("/api/health")
         self.assertEqual(health.status_code, 200)
         self.assertTrue(health.json()["local_only"])
+        self.assertIn("ffmpeg_available", health.json())
+        self.assertIn("ffprobe_available", health.json())
 
-    def test_directory_browser_rejects_paths_outside_allowed_roots(self):
-        outside = "/etc" if os.name != "nt" else str(self.root / "missing-directory")
-        response = self.client.get("/api/directories", params={"path": outside})
-        self.assertIn(response.status_code, {400, 403})
+    def test_directory_browser_rejects_nonexistent_paths(self):
+        missing = str(self.root / "missing-directory")
+        response = self.client.get("/api/directories", params={"path": missing})
+        self.assertEqual(response.status_code, 400)
 
     @unittest.skipIf(os.name == "nt", "Windows drive roots are intentionally browseable.")
-    def test_output_directory_must_be_inside_user_or_mount_roots(self):
+    def test_output_directory_must_be_writable(self):
         with self.assertRaises(ValueError):
             validate_output_directory("/etc")
+
+    def test_native_output_directory_can_be_outside_home_when_writable(self):
+        outside_home = Path(tempfile.mkdtemp(prefix="video-converter-output-"))
+        try:
+            with patch.dict(os.environ, {"VIDEO_CONVERTER_DOCKER": "0"}):
+                self.assertEqual(validate_output_directory(str(outside_home)), outside_home.resolve())
+                response = self.client.get("/api/directories", params={"path": str(outside_home)})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(response.json()["writable"])
+        finally:
+            outside_home.rmdir()
 
     def test_host_header_is_restricted_to_loopback(self):
         response = self.client.get("/", headers={"host": "example.com"})

@@ -1,5 +1,11 @@
+#ifndef AppVersion
+  #define AppVersion GetEnv("APP_VERSION")
+#endif
+#if AppVersion == ""
+  #define AppVersion "0.4.0"
+#endif
+
 #define AppName "VideoConverter"
-#define AppVersion "0.4.0"
 #define AppPublisher "Amir Abbas Rahimi"
 #define AppExeName "VideoConverter.exe"
 
@@ -25,6 +31,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "..\..\dist\VideoConverter\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\docs\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\VideoConverter"; Filename: "{app}\{#AppExeName}"
