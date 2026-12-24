@@ -5,9 +5,11 @@ from tempfile import TemporaryDirectory
 from videoconverter.core import (
     EncodeSettings,
     build_ffmpeg_command,
+    build_two_pass_commands,
     format_bytes,
     output_path_for,
     safe_output_stem,
+    target_video_bitrate,
 )
 
 
@@ -70,6 +72,34 @@ class VideoConverterCoreTests(unittest.TestCase):
             destination = output_path_for(source, output_dir, "movie")
             self.assertNotEqual(source.resolve(), destination.resolve())
             self.assertEqual(destination.name, "movie_2.mp4")
+
+    def test_container_and_trim_are_applied(self):
+        settings = EncodeSettings(container="mkv", trim_start=5, trim_end=12)
+        command = build_ffmpeg_command("ffmpeg", Path("input.mp4"), Path("output.mkv"), settings)
+        self.assertIn("output.mkv", command)
+        self.assertEqual(command[command.index("-ss") + 1], "5.000")
+        self.assertEqual(command[command.index("-t") + 1], "7.000")
+
+    def test_webm_requires_vp9(self):
+        with self.assertRaises(ValueError):
+            build_ffmpeg_command("ffmpeg", Path("input.mp4"), Path("output.webm"), EncodeSettings(container="webm"))
+
+    def test_target_bitrate_and_two_pass_commands(self):
+        bitrate = target_video_bitrate(100, 60)
+        self.assertGreater(bitrate, 80_000)
+        settings = EncodeSettings(target_video_bitrate=bitrate)
+        first, second = build_two_pass_commands(
+            "ffmpeg", Path("input.mp4"), Path("output.mp4"), settings, Path("passlog")
+        )
+        self.assertIn("1", first[first.index("-pass") + 1:])
+        self.assertIn("2", second[second.index("-pass") + 1:])
+        self.assertIn("-b:v", second)
+
+    def test_estimate_output_size_range_respects_trim(self):
+        from videoconverter.core import estimate_output_size_range
+        low, high = estimate_output_size_range(100_000_000, 100, "h264", 25, 75)
+        self.assertLess(low, high)
+        self.assertGreater(low, 0)
 
     def test_format_bytes(self):
         self.assertEqual(format_bytes(1024), "1.0 KB")

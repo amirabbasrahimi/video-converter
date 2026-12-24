@@ -3,64 +3,131 @@
 Date: 2026-12-24
 
 ## Current state
-Version 0.2 is implemented in:
+Version 0.3.0 source changes are implemented locally in:
  /home/amirabbas/Documents/Projects/VideoConverter
 
 Public GitHub repository:
 https://github.com/amirabbasrahimi/video-converter
 
-Branch: main
-Latest code commit: 6a5f558
+Branch: main. The v0.3.0 web edition and installer correction are local changes and are not pushed to GitHub. Do not assume they are present in the public repository.
 
-## Version 0.2 features
-- PySide6 desktop UI replacing Tkinter.
-- Visible Start compression button; disabled until the queue has files and an output path.
-- Native OS file and folder dialogs, drag-and-drop and Add folder (non-recursive).
-- Editable output filename per queue row; blank falls back to source_compressed.mp4.
-- H.264 / H.265 with codec-specific recommended CRF; encoding speed presets.
-- Batch queue, per-file and overall progress, cancellation, failure statuses.
-- Shared FFmpeg core and headless CLI.
-- Docker image for headless conversion; runs as non-root by default.
-- Linux install-desktop.sh creates a venv and .desktop launcher in the applications menu.
-- Windows x64 PyInstaller folder package, portable ZIP and Inno Setup installer workflow.
-- macOS explicitly marked Coming soon; native packaging, signing and testing are not complete.
+## Version 0.3.0 scope
+- Retains the PySide6 desktop app and headless FFmpeg CLI/Docker flow from v0.2.
+- Adds a local browser UI backed by FastAPI/Uvicorn and shared FFmpeg core.
+- Responsive dark interface with drag/drop, multiple file selection, editable output names, output-folder browser, H.264/H.265, CRF/preset settings, upload and conversion progress, cancellation and open-output-folder action.
+- Web server binds only to loopback (default 127.0.0.1:8765), validates Host/Origin, adds security headers, disables API docs, and does not enable CORS.
+- Output directory browsing is restricted to the user's home and mounted media/data roots (Windows drive roots and macOS /Volumes are included).
+- Uploaded files are staged under ~/.cache/video-converter/web-jobs and removed after the job ends. Converted outputs remain in the selected output directory.
+- Per-file upload limit defaults to 50 GiB, total queue limit 100 GiB, and queue maximum 100 files; values are configurable through environment variables.
+- Linux install-web.sh creates .venv-web and a VideoConverter Web application-menu launcher. run-web.sh starts the local server.
+- Corrected escaped shell variable references in install-desktop.sh, which previously caused the false "Python 3 is required" error even when Python 3 existed.
+- Project version, Docker Compose image tag and Windows installer version updated to 0.3.0.
+- macOS native desktop packaging/signing remains Coming soon. The browser edition is Python-based and can run on Windows/macOS after installing its web extra.
 
-## Run locally (Linux)
-Requirements: Python 3.10+, FFmpeg/FFprobe, python3-venv.
+## Linux web installation
+Normal pip mode:
+~~~bash
+./install-web.sh
+./run-web.sh
+~~~
+
+If PyPI is unreachable, install Ubuntu's system packages and use the system Python:
+~~~bash
+sudo apt install python3-fastapi python3-uvicorn python3-multipart
+VIDEO_CONVERTER_USE_SYSTEM_PACKAGES=1 PYTHON_BIN=/usr/bin/python3 ./install-web.sh
+~~~
+
+Default URL: http://127.0.0.1:8765
+Keep the terminal open; Ctrl+C stops the server. Custom port: ./run-web.sh --port 8766.
+
+## Linux desktop installation
 ~~~bash
 sudo apt install ffmpeg python3-venv
 ./install-desktop.sh
 ~~~
-Then launch VideoConverter from the desktop application menu, or:
-~~~bash
-.venv/bin/python -m videoconverter
-~~~
+The corrected script now expands BASH_SOURCE, PYTHON_BIN, XDG_DATA_HOME and HOME correctly. It still needs an actual run; PySide6 download may fail if the host's PyPI proxy remains blocked.
 
-## Docker / CLI
-~~~bash
-docker build -t video-converter:0.2.0 .
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/input:/input:ro" -v "$PWD/output:/output" video-converter:0.2.0 --input /input/video.mkv --output-dir /output
-~~~
+## Web development
+- Optional dependencies: fastapi>=0.101,<1, uvicorn>=0.27,<1, python-multipart>=0.0.9.
+- Test dependency: httpx>=0.27.
+- Install development dependencies: pip install -e ".[gui,web,build,test]".
+- Run web mode: python -m videoconverter --web [--port 8765].
+- Static assets live in src/videoconverter/web/static and are included as package data.
+- Tests: tests/test_web.py includes host/origin checks, directory restrictions, and a real FFmpeg upload/conversion smoke test.
 
-## Tests and verification
-- Core unit tests: 8 passed locally.
-- Local compileall: passed.
-- Local real FFmpeg CLI integration: MKV converted to a custom-named MP4; FFprobe confirmed H.264/AAC streams.
-- Local Docker build: passed.
-- Local Docker smoke conversion: passed; output file written to host-mounted directory and FFprobe confirmed H.264 160x120.
-- GitHub CI run 51647109924: passed (Ruff, unit tests including offscreen Qt GUI smoke, compileall and Docker build).
-- GitHub CI run 51647070298: passed for the preceding commit.
-- Windows packaging run 51645995960: succeeded; Windows lint/tests, PyInstaller standalone folder, Inno Setup installer and artifact upload all passed. This run used an earlier v0.2 code commit before the final metadata read-only and reserved filename hardening.
-- Windows packaging run 51647341276: latest-code build dispatched and pending at last handoff update.
-- PySide6 could not be installed directly on the development host because its configured proxy cannot reach the Python package index. GUI tests were therefore executed on GitHub Actions with Qt runtime libraries and offscreen platform.
-- Linux desktop installation script has not been run locally for the same PySide6 package-index restriction.
+## Verification status for v0.3 changes
+- Python compileall passed under Python 3.11.9 and system Python 3.12.3.
+- JavaScript syntax check (node --check) passed.
+- Shell syntax checks for install-desktop.sh, install-web.sh and run-web.sh passed.
+- pyproject TOML parsed; v0.3.0 metadata and web entry point are present.\n- A 0.3.0 wheel was built locally and inspected; web/app.py plus all frontend static assets are packaged.
+- No external font/CDN dependencies remain in the web UI.
+- FastAPI/uvicorn/multipart are not installed on the development host. A local pip install attempt was blocked/stalled by the configured package-index/proxy and was stopped. Therefore local API/FFmpeg integration tests and rendered browser inspection have not yet been executed.
+- New GitHub CI and Windows workflow include the web/test extras and FFmpeg; they have not been run for this uncommitted local revision.
+- Existing v0.2 CI evidence remains historical and does not validate v0.3.
 
-## Distribution / legal boundary
-Windows workflow uploads reviewable GitHub Actions artifacts. It does not automatically publish a public GitHub Release. Before public binary redistribution, verify exact FFmpeg build configuration/source obligations and Qt/PySide6 LGPL notices; see docs/THIRD_PARTY_NOTICES.md. No Windows code-signing certificate is configured, so SmartScreen may show an unknown-publisher warning.
+## Important boundaries
+- Never bind the web server to 0.0.0.0 or expose it to LAN/Internet. It intentionally has no user authentication because it is loopback-only.
+- Do not put the service behind a reverse proxy.
+- Web uploads are copied locally into a private temporary directory; no cloud transfer occurs. Ensure adequate free disk space before uploading large videos.
+- The web browser's local folder browser is limited to home and mounted roots; it is not an unrestricted filesystem browser.
+- Windows v0.3 installer and portable packages still need a new build and clean-machine verification.
+- Binary redistribution still requires FFmpeg/Qt licensing and notice review.
 
 ## Next steps
-1. Confirm the latest Windows workflow run and download both installer and portable ZIP artifacts.
-2. Install and launch the Linux desktop build locally once PySide6 can be installed; inspect native file dialog sidebar and overall visual polish.
-3. Test the Windows installer and portable package on a clean Windows machine.
-4. Perform visual quality/size/time comparisons on representative real footage.
-5. Plan macOS packaging, signing/notarization and Apple Silicon/Intel testing.
+1. Install web dependencies on Ubuntu (pip or the documented apt fallback), then run install-web.sh and run-web.sh.
+2. Open http://127.0.0.1:8765 and visually test file selection, folder browsing, upload, conversion, cancellation and output-folder opening.
+3. Run unittest discovery and Ruff once dependencies are installed; fix any issues.
+4. After local runtime/API tests pass, obtain approval before pushing the public repository.
+5. Build and test Windows v0.3 artifacts; then continue macOS packaging/signing work.
+
+## Git revision
+
+Local commit: ecb3c8a — feat: add local web interface and fix Linux installer. The commit is on main and has not been pushed to origin.
+
+
+## User-approved v0.4.0 roadmap (2026-12-24)
+
+See docs/ROADMAP_v0.4.0.md. Approved capabilities: output container selection, trim start/end, elapsed time and ETA, output-size estimation, target-size mode with feasibility bounds/two-pass encoding, and local Logs & Monitoring. A Debian amd64 package for Ubuntu 24.04 is also approved for implementation and clean-VM verification.
+
+Docker status clarified: the existing Dockerfile/Compose support headless CLI only; the Web edition is not containerized. Windows installer and portable ZIP build definitions already exist in GitHub Actions, but successful current artifacts and clean-Windows installation are not yet verified. macOS native packaging/signing, Dockerized Web mode, and verified public Windows release remain Coming Soon.
+
+Rust rewrite is not approved or recommended for v0.4.0; retain the shared Python/FFmpeg architecture and reconsider only after profiling.
+
+The user supplied a screenshot showing one successful local conversion: MKV 214 MB to MP4 114 MB, with the completed state visible. This is user-provided runtime evidence for that conversion, not a substitute for automated regression tests.
+
+
+## Docker Web and installation documentation — 2026-12-24
+
+- User approved Docker as an optional deployment mode from the start of v0.4; native desktop remains the standard desktop path.
+- Added multi-target Dockerfile: CLI remains the default target; optional Web target installs FastAPI/Uvicorn and FFmpeg.
+- Added Docker Compose Web service with loopback-only host binding, host UID/GID mapping, read-only input mount, writable output mount, read-only root filesystem, tmpfs job staging, no-new-privileges and dropped capabilities. Default Web upload caps are 1 GiB per file / 1.5 GiB total.
+- Added configurable allowed filesystem roots and container-aware health metadata; host file-manager open action is disabled in Docker mode.
+- Added docs/INSTALLATION.md and linked it from README. Guide documents native Linux, local Web, Docker Web/CLI, Windows workflow artifact download, usage, troubleshooting and security.
+- Updated v0.4 roadmap. Validation status must be refreshed after Docker build and runtime tests.
+
+
+## Verification update — 2026-12-24
+
+- Docker Engine 29.10.2 and Compose v5.8.1 are available on the development host.
+- `docker compose -f docker-compose.web.yml config --quiet` passed after adding host UID/GID mapping and healthcheck.
+- `python3 -m compileall -q src tests` passed.
+- `python -m unittest tests.test_video_converter -v`: 8/8 core tests passed.
+- Full suite is not green/complete in this environment: `PySide6` is missing for GUI tests and `httpx` is missing for FastAPI TestClient tests. Ruff is also not installed.
+- Docker image build was started but interrupted after Debian package downloads progressed very slowly; no image or live-container smoke test was produced. Do not mark Docker Web as build-verified yet.
+- The GitHub branch was pushed; latest follow-up changes to Compose UID/GID mapping and guide commands are being committed/pushed next.
+
+
+## v0.4.0-rc.1 preparation — 2026-12-24
+
+- User approved preparing the next testable version and requested a GitHub Release with a visible version and three downloads: Windows installer, Windows portable ZIP, Ubuntu 24.04 amd64 .deb.
+- Created branch `feat/v0.4-release-packaging` from the previously pushed v0.4 processing branch.
+- Bumped package/app/installer version to 0.4.0.
+- Added `.github/workflows/release.yml`: Windows build + silent installer/portable archive checks; Ubuntu 24.04 PyInstaller + .deb build and offscreen install/launch smoke test; Docker Web build + real upload/trim/two-pass conversion smoke test; gated GitHub Release publishing with SHA256SUMS and prerelease detection.
+- Changed legacy Windows package workflow to manual validation only, avoiding duplicate tag builds.
+- Added `scripts/build-deb.sh` for amd64 Debian packaging, desktop entry, icon, launcher and explicit runtime dependencies. The package uses system FFmpeg via apt dependency rather than redistributing a second Linux FFmpeg binary.
+- Added `docs/RELEASE_NOTES_v0.4.0.md`; updated README and installation instructions. Removed decorative Web hero art and step-number labels; retained useful controls and collapsed diagnostics.
+- Implemented Web-first v0.4 features in shared core/Web: MP4/MKV/MOV/AVI/WebM with supported codec combinations, VP9/WebM, trim start/end, approximate output-size ranges, two-pass target bitrate mode, elapsed/ETA/FPS/speed telemetry, local rotating logs and export.
+- Native desktop UI parity is explicitly deferred; Windows and Debian packages contain the current native PySide6 desktop workflow. Release notes disclose this difference.
+- Local verification: Python compileall passed; Node syntax check passed; 12 core unit tests passed; FFmpeg integration smoke test passed for a 2-second trim and real two-pass encode; Debian package script built and its control/archive contents were inspected using a temporary stub executable.
+- Not verified locally: FastAPI/API integration suite (FastAPI/Uvicorn/multipart/httpx unavailable), PySide6/PyInstaller build, Ruff, full Windows installer build, actual PyInstaller .deb install, and Docker image/runtime (Docker build had previously been interrupted by slow apt downloads). The new GitHub release workflow is designed to perform these checks on hosted runners.
+- Current task branch must be pushed and workflow_dispatch run on it before creating tag `v0.4.0-rc.1`. Publish is gated on all three build/smoke jobs. Do not claim release assets exist until the hosted workflow succeeds and the GitHub Release page is checked.

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
-PYTHON_BIN="\${PYTHON_BIN:-python3}"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 VENV_DIR="$PROJECT_DIR/.venv"
-APP_DIR="\${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-ICON_DIR="\${HOME}/.local/share/icons/hicolor/scalable/apps"
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICON_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
 
-command -v "$PYTHON_BIN" >/dev/null || { echo "Python 3 is required."; exit 1; }
+command -v "$PYTHON_BIN" >/dev/null || { echo "Python 3 executable '$PYTHON_BIN' was not found in PATH."; exit 1; }
+PYTHON_VERSION="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' || {
+    echo "Python 3.10 or newer is required (found $PYTHON_VERSION)."
+    exit 1
+}
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { echo "FFmpeg and FFprobe are required. Install them with: sudo apt install ffmpeg"; exit 1; }
 
 "$PYTHON_BIN" -m venv "$VENV_DIR"

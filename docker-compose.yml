@@ -1,7 +1,7 @@
 services:
   video-converter:
     build: .
-    image: video-converter:0.2.0
+    image: video-converter:0.3.0
     user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ./input:/input:ro

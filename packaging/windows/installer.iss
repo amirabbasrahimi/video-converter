@@ -1,5 +1,5 @@
 #define AppName "VideoConverter"
-#define AppVersion "0.2.0"
+#define AppVersion "0.4.0"
 #define AppPublisher "Amir Abbas Rahimi"
 #define AppExeName "VideoConverter.exe"
 
