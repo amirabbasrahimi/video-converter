@@ -1,4 +1,4 @@
-# VideoConverter 0.4.0-rc.1
+# VideoConverter 0.4.0-rc.2
 
 This is a prerelease for testing. It is not yet a stable release.
 

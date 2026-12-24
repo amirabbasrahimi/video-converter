@@ -82,7 +82,7 @@ jobs:
       - name: Install application and build dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[gui,build,test]"
+          python -m pip install -e ".[gui,web,build,test]"
       - name: Lint, test and compile
         run: |
           ruff check .
@@ -90,7 +90,7 @@ jobs:
           python -m compileall -q src tests
       - name: Build Linux desktop application
         run: |
-          pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --collect-all PySide6 --add-data "assets/video-converter.svg:assets" run_gui.py
+          pyinstaller --noconfirm --clean --windowed --name VideoConverter --paths src --collect-all PySide6 --add-data "assets/video-converter.svg:assets" run_gui.py
       - name: Build Debian package
         run: |
           chmod +x scripts/build-deb.sh
