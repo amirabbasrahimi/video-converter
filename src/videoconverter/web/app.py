@@ -38,6 +38,7 @@ from ..core import (
     target_video_bitrate,
 )
 
+
 def _user_data_directory(kind: str) -> Path:
     if os.name == "nt":
         base = Path(os.environ.get(
