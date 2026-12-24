@@ -26,3 +26,6 @@ dist/
 dist-installer/
 *.spec
 bin/
+.venv-web/
+
+*.egg-info/

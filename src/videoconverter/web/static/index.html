@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11131a">
+  <meta name="description" content="Private, local video compression powered by FFmpeg.">
+  <title>VideoConverter — Local Web Studio</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="VideoConverter home">
+        <span class="brand-mark">V</span>
+        <span class="brand-name">Video<span>Converter</span></span>
+      </a>
+      <div class="local-pill"><span class="pulse"></span> LOCAL ONLY</div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div>
+          <div class="eyebrow">YOUR MEDIA. YOUR MACHINE.</div>
+          <h1>Video compression,<br><span>without the upload.</span></h1>
+          <p>Convert videos locally with FFmpeg. Your files stay on this computer.</p>
+        </div>
+        <div class="intro-art" aria-hidden="true">
+          <div class="art-ring ring-one"></div>
+          <div class="art-ring ring-two"></div>
+          <div class="art-play">▶</div>
+        </div>
+      </section>
+
+      <section class="panel queue-panel">
+        <div class="section-heading">
+          <div>
+            <div class="eyebrow">STEP 01</div>
+            <h2>Input videos</h2>
+            <p class="muted">Add files or drop them anywhere in this area.</p>
+          </div>
+          <span id="queue-count" class="count-pill">0 VIDEOS</span>
+        </div>
+
+        <input id="file-input" type="file" accept="video/*,.mkv,.avi,.mov,.webm,.m2ts,.mts,.ts,.vob,.ogv,.wmv,.flv,.asf,.3gp,.3g2" multiple hidden>
+        <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="Choose videos or drop video files">
+          <div class="upload-icon">↑</div>
+          <div class="drop-title">Drop your videos here</div>
+          <div class="drop-subtitle">or <button id="choose-files" class="text-button" type="button">browse files</button></div>
+          <div class="file-note">Multiple files supported · Files are processed on this device</div>
+        </div>
+
+        <div id="queue-wrap" class="queue-wrap hidden">
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>VIDEO</th><th>SIZE</th><th>OUTPUT NAME</th><th>STATUS</th><th></th></tr></thead>
+              <tbody id="queue-body"></tbody>
+            </table>
+          </div>
+          <div class="queue-footer">
+            <span id="queue-hint" class="muted">Output names can be edited before conversion.</span>
+            <button id="clear-queue" class="quiet-button" type="button">Clear queue</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel destination-panel">
+        <div class="section-heading compact">
+          <div>
+            <div class="eyebrow">STEP 02</div>
+            <h2>Output destination</h2>
+          </div>
+        </div>
+        <div class="destination-row">
+          <div class="path-field">
+            <span class="path-icon">▣</span>
+            <input id="output-dir" type="text" spellcheck="false" aria-label="Output folder path">
+          </div>
+          <button id="browse-folder" class="secondary-button" type="button">Browse folders</button>
+        </div>
+        <div class="field-help">Choose an existing folder on this computer. The app will not overwrite existing files.</div>
+      </section>
+
+      <section class="panel settings-panel">
+        <div class="section-heading compact">
+          <div>
+            <div class="eyebrow">STEP 03</div>
+            <h2>Compression settings</h2>
+          </div>
+        </div>
+        <div class="settings-grid">
+          <label class="field">
+            <span class="field-label">VIDEO CODEC</span>
+            <select id="codec">
+              <option value="h264">H.264 · Best compatibility</option>
+              <option value="h265">H.265 / HEVC · Smaller files</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">ENCODING SPEED</span>
+            <select id="preset">
+              <option value="ultrafast">Ultrafast</option>
+              <option value="veryfast">Very fast</option>
+              <option value="fast">Fast</option>
+              <option value="medium" selected>Medium · Balanced</option>
+              <option value="slow">Slow · Smaller output</option>
+              <option value="slower">Slower</option>
+            </select>
+          </label>
+          <div class="field quality-field">
+            <div class="quality-heading">
+              <label class="field-label" for="quality">QUALITY (CRF)</label>
+              <output id="quality-value" for="quality">23 · Balanced</output>
+            </div>
+            <input id="quality" type="range" min="18" max="30" step="1" value="23">
+            <div class="range-ends"><span>Higher quality</span><span>Smaller file</span></div>
+          </div>
+        </div>
+        <div class="settings-note"><span class="info-dot">i</span> Lower CRF means higher quality and larger files. Starting points: H.264 23 · H.265 28.</div>
+      </section>
+
+      <section id="progress-panel" class="panel progress-panel hidden" aria-live="polite">
+        <div class="section-heading compact">
+          <div>
+            <div class="eyebrow">PROCESSING</div>
+            <h2 id="progress-title">Converting your videos</h2>
+            <p id="progress-message" class="muted">Preparing FFmpeg…</p>
+          </div>
+          <span id="overall-percent" class="percent">0%</span>
+        </div>
+        <div class="overall-track"><div id="overall-bar" class="overall-fill"></div></div>
+        <div id="progress-files" class="progress-files"></div>
+        <div class="progress-actions">
+          <button id="cancel-job" class="danger-button" type="button">Cancel conversion</button>
+          <button id="open-output" class="secondary-button" type="button">Open output folder</button>
+        </div>
+      </section>
+
+      <div class="start-row">
+        <div class="start-caption"><span class="shield">⌑</span><span>Private by design. Nothing leaves your computer.</span></div>
+        <button id="start-conversion" class="primary-button" type="button" disabled>
+          <span>Start compression</span><span class="button-arrow">→</span>
+        </button>
+      </div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </main>
+
+    <footer><span>VideoConverter Web <span id="version"></span></span><span>Powered by FFmpeg · Runs on localhost</span></footer>
+  </div>
+
+  <dialog id="folder-dialog" class="folder-dialog">
+    <div class="dialog-head">
+      <div><div class="eyebrow">LOCAL FILESYSTEM</div><h2>Choose output folder</h2></div>
+      <button id="close-folder" class="icon-button" aria-label="Close folder browser" type="button">×</button>
+    </div>
+    <div class="root-select"><label for="root-list">LOCATION</label><select id="root-list"></select></div>
+    <div id="folder-current" class="folder-current"></div>
+    <div id="folder-list" class="folder-list"></div>
+    <div class="dialog-footer">
+      <button id="folder-cancel" class="quiet-button" type="button">Cancel</button>
+      <button id="select-folder" class="primary-button small" type="button">Use this folder</button>
+    </div>
+  </dialog>
+</body>
+</html>

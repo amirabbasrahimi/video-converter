@@ -88,3 +88,73 @@
 - The local Linux desktop installer script has not been run.
 - Windows packages are CI artifacts, not yet attached to a public Release. Binary redistribution remains gated on FFmpeg and Qt license/source-notice verification.
 - macOS packaging and signing remain future work.
+
+
+## Session: 2026-12-24 — Version 0.3.0 local web edition and Linux installer fix
+
+### User request
+- Add a browser-based edition that runs locally on the user's computer.
+- Fix the Linux desktop install script error that reported Python 3 missing even though python3-venv and FFmpeg were installed.
+
+### Baseline inspection
+- Repository branch main was clean and aligned with origin/main before this session's changes.
+- Host has Python 3.11.9 selected through pyenv and system Python 3.12.3; FFmpeg/FFprobe are installed.
+- install-desktop.sh contained escaped shell variable references for BASH_SOURCE, PYTHON_BIN, XDG_DATA_HOME and HOME, causing the shell to pass literal expressions to command -v or use incorrect paths. This explains the false Python 3 missing error.
+- PySide6/FastAPI/Uvicorn/multipart were not installed in the active Python environment.
+- Existing shared core exposes EncodeSettings, build_ffmpeg_command, output_path_for, find_binary and probe_duration; web conversion reuses these rather than forking encoding logic.
+
+### Implemented locally
+- Fixed shell interpolation in install-desktop.sh and added explicit Python >=3.10 validation.
+- Added optional web dependencies and console entry point video-converter-web.
+- Added FastAPI app with loopback-only bind, Host/Origin checks, security headers, disabled docs/OpenAPI, output-directory validation and local folder browser.
+- Added bounded multi-file upload, queue size/file count limits, temporary input staging, FFmpeg progress parsing, collision-safe output paths, cancellation, shutdown cleanup and output-folder opener.
+- Added responsive dark frontend with file picker, drag/drop, editable output names, directory browser, codec/preset/CRF settings, upload progress, conversion progress, cancellation and terminal states.
+- Web frontend has no remote font/CDN/runtime dependency.
+- Added install-web.sh, run-web.sh and Linux desktop-menu launcher for VideoConverter Web.
+- Added Ubuntu apt fallback for environments where PyPI is unreachable; it uses /usr/bin/python3 and a venv with system site packages.
+- Added web API integration/security tests; CI and Windows workflow now install web/test extras and FFmpeg.
+- Bumped project to 0.3.0 and updated Docker Compose image tag and Windows installer metadata.
+- Updated README and HANDOFF.
+
+### Local verification completed
+- Python compileall passed with Python 3.11.9 and system Python 3.12.3.
+- Node --check passed for app.js.
+- bash -n passed for install-desktop.sh, install-web.sh and run-web.sh.
+- pyproject.toml parsed successfully and reports version 0.3.0 plus web/test extras and web console entry point.
+- git diff --check passed at the time of the check.
+- External CSS/font imports were removed; frontend is self-contained and local.
+
+### Not yet verified
+- A local pip install of .[web,test] stalled at build dependency installation because the configured package-index/proxy is unavailable; the process was terminated. No claim is made that FastAPI is installed or the web server has run locally.
+- FastAPI TestClient tests and real upload/conversion integration test have not yet run.
+- Browser rendering/visual QA has not yet been performed.
+- GitHub CI and Windows workflow have not been run against this uncommitted revision.
+- install-desktop.sh was corrected but not rerun through the PySide6 install stage.
+
+### Install guidance
+Normal:
+~~~bash
+./install-web.sh
+./run-web.sh
+~~~
+
+Ubuntu apt fallback:
+~~~bash
+sudo apt install python3-fastapi python3-uvicorn python3-multipart
+VIDEO_CONVERTER_USE_SYSTEM_PACKAGES=1 PYTHON_BIN=/usr/bin/python3 ./install-web.sh
+~~~
+
+### Safety / product boundary
+- Server intentionally binds to 127.0.0.1 only; do not expose it on LAN or through a reverse proxy.
+- File browser limits destinations to home and mounted data/media roots.
+- Upload source files are staged in ~/.cache/video-converter/web-jobs and deleted after completion; output MP4s remain in the chosen directory.
+- This is a local single-user utility, not a hardened multi-user web service.
+
+### Git
+Changes are local and uncommitted at the time of this log. No remote push or public release was performed.
+
+
+### Additional packaging and regression checks
+- Built the VideoConverter 0.3.0 wheel locally using system Python with no dependency downloads; verified that web/app.py and all frontend static assets (index.html, app.js, styles.css) are included in the wheel.
+- Core FFmpeg unit tests rerun locally: 8/8 passed.
+- CI YAML files parsed successfully; install scripts passed bash -n; JavaScript passed node --check.

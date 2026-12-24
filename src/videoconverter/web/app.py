@@ -1,0 +1,499 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import platform
+import shutil
+import subprocess
+import tempfile
+import uuid
+import webbrowser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .. import __version__
+from ..core import (
+    VIDEO_EXTENSIONS,
+    EncodeSettings,
+    build_ffmpeg_command,
+    find_binary,
+    output_path_for,
+    probe_duration,
+)
+
+logger = logging.getLogger("videoconverter.web")
+STATIC_DIR = Path(__file__).parent / "static"
+JOB_ROOT = Path(os.environ.get(
+    "VIDEO_CONVERTER_WEB_JOB_DIR",
+    Path.home() / ".cache" / "video-converter" / "web-jobs",
+)).expanduser()
+MAX_UPLOAD_BYTES = int(os.environ.get("VIDEO_CONVERTER_MAX_UPLOAD_BYTES", str(50 * 1024**3)))
+MAX_TOTAL_UPLOAD_BYTES = int(os.environ.get("VIDEO_CONVERTER_MAX_TOTAL_UPLOAD_BYTES", str(100 * 1024**3)))
+MAX_FILES_PER_JOB = 100
+JOBS: dict[str, dict] = {}
+TASKS: dict[str, asyncio.Task] = {}
+PROCESSES: dict[str, asyncio.subprocess.Process] = {}
+MAX_STORED_JOBS = 30
+
+app = FastAPI(
+    title="VideoConverter Local Web",
+    version=__version__,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def allowed_roots() -> list[Path]:
+    candidates = [Path.home()]
+    if os.name == "nt":
+        import string
+        candidates.extend(Path(letter + ":\\") for letter in string.ascii_uppercase)
+    elif platform.system() == "Darwin":
+        candidates.append(Path("/Volumes"))
+    else:
+        candidates.extend([
+            Path("/media"),
+            Path("/mnt"),
+            Path("/run/media") / (os.environ.get("USER") or Path.home().name),
+        ])
+    roots: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if resolved.is_dir() and resolved not in roots:
+            roots.append(resolved)
+    return roots
+
+
+def path_is_allowed(path: Path) -> bool:
+    for root in allowed_roots():
+        try:
+            path.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def validate_output_directory(raw_path: str) -> Path:
+    if not raw_path.strip():
+        raise ValueError("Choose an output folder.")
+    try:
+        path = Path(raw_path).expanduser().resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"Output folder does not exist: {raw_path}") from exc
+    if not path.is_dir():
+        raise ValueError("The output path must be a directory.")
+    if not path_is_allowed(path):
+        raise ValueError("Choose a folder inside your home directory or a mounted media/data volume.")
+    if not os.access(path, os.W_OK | os.X_OK):
+        raise ValueError("The selected output folder is not writable.")
+    return path
+
+
+def public_job(job: dict) -> dict:
+    result = {
+        key: value
+        for key, value in job.items()
+        if key not in {"work_dir", "output_dir", "cancel_requested"}
+    }
+    result["files"] = [
+        {key: value for key, value in item.items() if key != "source"}
+        for item in job["files"]
+    ]
+    return result
+
+
+@app.middleware("http")
+async def local_only_guard(request: Request, call_next):
+    hostname = (request.url.hostname or "").lower()
+    if hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return FileResponse(STATIC_DIR / "error.html", status_code=403)
+
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        origin = request.headers.get("origin")
+        if origin:
+            try:
+                parsed = urlsplit(origin)
+                origin_host = (parsed.hostname or "").lower()
+                origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                request_port = request.url.port or (443 if request.url.scheme == "https" else 80)
+            except ValueError:
+                return FileResponse(STATIC_DIR / "error.html", status_code=403)
+            if origin_host not in {"127.0.0.1", "localhost", "::1"} or origin_port != request_port:
+                return FileResponse(STATIC_DIR / "error.html", status_code=403)
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return FileResponse(STATIC_DIR / "error.html", status_code=403)
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    return response
+
+
+@app.get("/", include_in_schema=False)
+async def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok", "version": __version__, "local_only": True}
+
+
+@app.get("/api/directories")
+async def browse_directories(path: str | None = None):
+    roots = allowed_roots()
+    if not roots:
+        raise HTTPException(500, "No accessible local directories were found.")
+    if path is None or not path.strip():
+        current = Path.home().resolve()
+    else:
+        try:
+            current = Path(path).expanduser().resolve(strict=True)
+        except OSError:
+            raise HTTPException(400, "Directory does not exist.") from None
+    if not current.is_dir() or not path_is_allowed(current):
+        raise HTTPException(403, "Directory is outside the permitted local browse locations.")
+
+    directories = []
+    try:
+        for entry in current.iterdir():
+            try:
+                if entry.is_dir() and not entry.is_symlink():
+                    directories.append({"name": entry.name, "path": str(entry)})
+            except OSError:
+                continue
+    except PermissionError:
+        raise HTTPException(403, "Permission denied while reading this directory.") from None
+
+    directories.sort(key=lambda item: item["name"].casefold())
+    parent = current.parent if current.parent != current and path_is_allowed(current.parent) else None
+    return {
+        "current": str(current),
+        "parent": str(parent) if parent else None,
+        "roots": [{"name": root.name or str(root), "path": str(root)} for root in roots],
+        "directories": directories,
+    }
+
+
+@app.post("/api/jobs")
+async def create_job(
+    files: list[UploadFile] = File(...),
+    output_dir: str = Form(...),
+    output_names: str = Form("[]"),
+    codec: str = Form("h264"),
+    quality: int = Form(23),
+    preset: str = Form("medium"),
+):
+    if not files:
+        raise HTTPException(400, "Add at least one video.")
+    if len(files) > MAX_FILES_PER_JOB:
+        raise HTTPException(413, f"A single queue can contain at most {MAX_FILES_PER_JOB} videos.")
+    try:
+        destination = validate_output_directory(output_dir)
+        settings = EncodeSettings(codec=codec, quality=quality, preset=preset)
+        build_ffmpeg_command("ffmpeg", Path("input.mp4"), Path("output.mp4"), settings)
+        names = json.loads(output_names)
+        if not isinstance(names, list) or len(names) != len(files):
+            raise ValueError("The output filename list does not match the uploaded videos.")
+        if any(not isinstance(name, str) for name in names):
+            raise ValueError("Output filenames must be text.")
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    terminal_states = {"completed", "completed_with_errors", "failed", "cancelled"}
+    if len(JOBS) >= MAX_STORED_JOBS:
+        finished = sorted(
+            (job for job in JOBS.values() if job["status"] in terminal_states),
+            key=lambda job: job["created_at"],
+        )
+        while len(JOBS) >= MAX_STORED_JOBS and finished:
+            JOBS.pop(finished.pop(0)["id"], None)
+        if len(JOBS) >= MAX_STORED_JOBS:
+            raise HTTPException(429, "Too many active conversion jobs. Wait for a job to finish.")
+    job_id = uuid.uuid4().hex
+    JOB_ROOT.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix=f"{job_id}-", dir=JOB_ROOT))
+    uploaded_items = []
+    total_bytes = 0
+    try:
+        for index, upload in enumerate(files):
+            original_name = Path((upload.filename or "video").replace("\\", "/")).name
+            suffix = Path(original_name).suffix.lower()
+            if suffix not in VIDEO_EXTENSIONS:
+                raise HTTPException(400, f"Unsupported video extension: {original_name}")
+            safe_name = f"input_{index:04d}{suffix}"
+            target = work_dir / safe_name
+            size = 0
+            with target.open("wb") as output:
+                while chunk := await upload.read(1024 * 1024):
+                    size += len(chunk)
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_TOTAL_UPLOAD_BYTES:
+                        raise HTTPException(413, "The total upload exceeds the queue size limit.")
+                    if size > MAX_UPLOAD_BYTES:
+                        raise HTTPException(413, f"{original_name} exceeds the upload size limit.")
+                    output.write(chunk)
+            if size == 0:
+                raise HTTPException(400, f"{original_name} is empty.")
+            uploaded_items.append({
+                "source": str(target),
+                "input_name": original_name,
+                "input_size": size,
+                "output_name": names[index],
+                "status": "queued",
+                "progress": 0,
+                "output_name_final": None,
+                "output_size": None,
+                "saved_percent": None,
+                "error": None,
+            })
+            await upload.close()
+    except Exception:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise
+    finally:
+        for upload in files:
+            await upload.close()
+
+    JOBS[job_id] = {
+        "id": job_id,
+        "status": "queued",
+        "progress": 0,
+        "created_at": asyncio.get_running_loop().time(),
+        "files": uploaded_items,
+        "message": f"{len(uploaded_items)} video(s) queued.",
+        "work_dir": str(work_dir),
+        "output_dir": str(destination),
+        "cancel_requested": False,
+    }
+    TASKS[job_id] = asyncio.create_task(run_job(job_id, destination, settings))
+    return public_job(JOBS[job_id])
+
+
+async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
+    job = JOBS[job_id]
+    reserved: set[Path] = set()
+    try:
+        ffmpeg = find_binary("ffmpeg")
+        ffprobe = find_binary("ffprobe")
+        job["status"] = "converting"
+        for index, item in enumerate(job["files"]):
+            if job["cancel_requested"]:
+                item["status"] = "cancelled"
+                continue
+            source = Path(item["source"])
+            temporary: Path | None = None
+            try:
+                duration = await asyncio.to_thread(probe_duration, source, ffprobe)
+                if job["cancel_requested"]:
+                    item["status"] = "cancelled"
+                    continue
+                destination = output_path_for(source, output_dir, item["output_name"], reserved)
+                reserved.add(destination.resolve())
+                temporary = destination.with_name(f".{destination.stem}.{job_id[:8]}.partial.mp4")
+                item["status"] = "converting"
+                item["output_name_final"] = destination.name
+                job["message"] = f"Converting {index + 1}/{len(job['files'])}: {destination.name}"
+                command = build_ffmpeg_command(ffmpeg, source, temporary, settings)
+                before = source.stat().st_size
+                process = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+                PROCESSES[job_id] = process
+                messages: list[str] = []
+                assert process.stdout is not None
+                while line := await process.stdout.readline():
+                    if job["cancel_requested"] and process.returncode is None:
+                        try:
+                            process.terminate()
+                        except ProcessLookupError:
+                            pass
+                    decoded = line.decode("utf-8", errors="replace").strip()
+                    if "=" not in decoded:
+                        if decoded:
+                            messages = (messages + [decoded])[-8:]
+                        continue
+                    key, value = decoded.split("=", 1)
+                    if key == "out_time_us":
+                        try:
+                            seconds = int(value) / 1_000_000
+                            item["progress"] = min(100, round(seconds / duration * 100))
+                            job["progress"] = round(
+                                (index * 100 + item["progress"]) / len(job["files"])
+                            )
+                        except (ValueError, ZeroDivisionError):
+                            pass
+                return_code = await process.wait()
+                PROCESSES.pop(job_id, None)
+                if job["cancel_requested"]:
+                    item["status"] = "cancelled"
+                    if temporary.exists():
+                        temporary.unlink()
+                    continue
+                if return_code:
+                    detail = "\n".join(messages[-4:])
+                    raise RuntimeError(f"FFmpeg exited with code {return_code}. {detail}".strip())
+                if not temporary.is_file() or temporary.stat().st_size == 0:
+                    raise RuntimeError("FFmpeg did not produce a valid MP4 file.")
+                after = temporary.stat().st_size
+                temporary.replace(destination)
+                item["status"] = "completed"
+                item["progress"] = 100
+                item["output_size"] = after
+                item["saved_percent"] = round((1 - after / before) * 100, 1) if before else 0
+                job["progress"] = round((index + 1) / len(job["files"]) * 100)
+            except Exception as exc:
+                if temporary and temporary.exists():
+                    temporary.unlink()
+                if job["cancel_requested"]:
+                    item["status"] = "cancelled"
+                else:
+                    item["status"] = "failed"
+                    item["error"] = str(exc)[:1500]
+                    logger.exception("Conversion failed for %s", item["input_name"])
+            finally:
+                PROCESSES.pop(job_id, None)
+
+        statuses = [item["status"] for item in job["files"]]
+        if job["cancel_requested"]:
+            job["status"] = "cancelled"
+            job["message"] = "Conversion cancelled. Completed outputs were kept."
+        elif all(status == "completed" for status in statuses):
+            job["status"] = "completed"
+            job["progress"] = 100
+            job["message"] = f"Finished: {len(statuses)} video(s) converted."
+        else:
+            job["status"] = "completed_with_errors"
+            job["progress"] = 100
+            job["message"] = "Finished with errors. Review the affected videos."
+    except Exception as exc:
+        job["status"] = "failed"
+        job["message"] = str(exc)[:1500]
+        logger.exception("Conversion job %s failed", job_id)
+    finally:
+        PROCESSES.pop(job_id, None)
+        TASKS.pop(job_id, None)
+        shutil.rmtree(job["work_dir"], ignore_errors=True)
+
+
+@app.on_event("shutdown")
+async def shutdown_active_jobs():
+    for job in JOBS.values():
+        if job["status"] not in {"completed", "completed_with_errors", "failed", "cancelled"}:
+            job["cancel_requested"] = True
+    processes = list(PROCESSES.values())
+    for process in processes:
+        if process.returncode is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+    tasks = list(TASKS.values())
+    if tasks:
+        _, pending = await asyncio.wait(tasks, timeout=10)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    for process in processes:
+        if process.returncode is None:
+            try:
+                await asyncio.wait_for(process.wait(), timeout=2)
+            except asyncio.TimeoutError:
+                process.kill()
+                await process.wait()
+            except ProcessLookupError:
+                pass
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(job_id: str):
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "Conversion job not found.")
+    return public_job(job)
+
+
+@app.delete("/api/jobs/{job_id}")
+async def cancel_job(job_id: str):
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "Conversion job not found.")
+    if job["status"] in {"completed", "completed_with_errors", "failed", "cancelled"}:
+        return public_job(job)
+    job["cancel_requested"] = True
+    process = PROCESSES.get(job_id)
+    if process and process.returncode is None:
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+    job["message"] = "Cancellation requested…"
+    return public_job(job)
+
+
+class OpenOutputRequest(BaseModel):
+    path: str
+
+
+@app.post("/api/open-output")
+async def open_output(payload: OpenOutputRequest):
+    try:
+        directory = validate_output_directory(payload.path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
+        if platform.system() == "Windows":
+            os.startfile(str(directory))  # type: ignore[attr-defined]
+        elif platform.system() == "Darwin":
+            subprocess.Popen(["open", str(directory)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen(["xdg-open", str(directory)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        raise HTTPException(500, f"Could not open the output folder: {exc}") from exc
+    return {"status": "ok"}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the VideoConverter local web interface.")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address. Only loopback addresses are permitted.")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically.")
+    args = parser.parse_args()
+    if args.host not in {"127.0.0.1", "localhost", "::1"}:
+        parser.error("For security, the local web server can only bind to localhost.")
+    if not 1 <= args.port <= 65535:
+        parser.error("Port must be between 1 and 65535.")
+    url = f"http://{args.host}:{args.port}/"
+    print(f"VideoConverter Web is available at {url}")
+    print("Local-only server. Keep this terminal open; press Ctrl+C to stop.")
+    if not args.no_browser:
+        import threading
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    import uvicorn
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()
