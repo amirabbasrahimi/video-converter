@@ -61,3 +61,26 @@
 - No Windows code signing certificate is configured; Windows SmartScreen may show an unknown-publisher warning.
 - No macOS build, signing or notarization has been performed.
 - H.264/H.265 quality and size require tests against representative real-world footage.
+
+
+## Verification addendum — 2026-12-24 (v0.2)
+
+### Additional implementation hardening
+- Queue input, size, status and progress cells are read-only; only output filename cells can be edited.
+- Cancelling marks the active row as Cancelled while retaining already completed outputs.
+- Windows reserved device names (CON, PRN, AUX, NUL, COM1–9, LPT1–9) are sanitized to safe output names.
+- Qt runtime packages libegl1/libgl1 are installed in Linux CI before offscreen GUI tests.
+
+### Confirmed final evidence
+- Local Docker build completed successfully (Debian FFmpeg image; image is comparatively large because Debian FFmpeg pulls many codec/runtime libraries).
+- Local Docker conversion smoke test succeeded with mounted input/output directories and non-root host UID/GID override. FFprobe confirmed H.264 160x120 output.
+- GitHub Actions run 51647109924 passed all stages: Qt runtime install, PySide6 install, Ruff lint, unit tests, Qt GUI smoke test, Python compilation and Docker image build.
+- GitHub Actions run 51647070298 passed all stages for the immediately preceding code revision.
+- Windows workflow run 51645995960 succeeded end-to-end: FFmpeg setup, lint/tests, PyInstaller standalone build, Inno Setup installer and artifact upload. It predates the final output-name/queue-cell hardening.
+- A fresh Windows workflow for current code, run 51647341276, was dispatched and was still running when this addendum was written.
+
+### Remaining limitations
+- Local GUI was not rendered on the Linux host because the PySide6 wheel download is blocked by the configured proxy. The Qt offscreen smoke test passes on GitHub Actions; visual inspection on the actual desktop remains outstanding.
+- The local Linux desktop installer script has not been run.
+- Windows packages are CI artifacts, not yet attached to a public Release. Binary redistribution remains gated on FFmpeg and Qt license/source-notice verification.
+- macOS packaging and signing remain future work.
