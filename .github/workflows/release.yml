@@ -1,8 +1,8 @@
-name: Release packages
+name: Build and publish VideoConverter releases
 
 on:
   push:
-    tags: ["v0.4.0*"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -10,61 +10,94 @@ permissions:
 
 jobs:
   windows:
-    name: Windows installer and portable
-    runs-on: windows-latest
+    name: Windows x64 installer and portable
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - name: Install FFmpeg
+      - name: Resolve release version
         shell: pwsh
         run: |
-          choco install ffmpeg --yes --no-progress
-          New-Item -ItemType Directory -Force bin | Out-Null
-          $ffmpeg = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
-          $ffprobe = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg" -Filter ffprobe.exe -Recurse | Select-Object -First 1
-          if (-not $ffmpeg -or -not $ffprobe) { throw "FFmpeg executables were not found." }
-          Copy-Item $ffmpeg.FullName bin\ffmpeg.exe
-          Copy-Item $ffprobe.FullName bin\ffprobe.exe
-          & bin\ffmpeg.exe -L | Out-File bin\FFmpeg-LICENSE.txt -Encoding utf8
-          & bin\ffmpeg.exe -buildconf | Out-File bin\FFmpeg-BUILD-CONFIG.txt -Encoding utf8
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $version = (Select-String -Path pyproject.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
+          }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Install FFmpeg for runtime validation
+        run: choco install ffmpeg --yes --no-progress
       - name: Install dependencies
-        run: python -m pip install -e ".[gui,web,build,test]"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[gui,web,test]" pyinstaller ruff
       - name: Lint, test and compile
         run: |
           ruff check .
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests
-      - name: Build portable application
+          python -m compileall -q src tests run_web.py scripts/collect-licenses.py
+      - name: Build standalone local Web launcher
+        run: |
+          pyinstaller --noconfirm --clean --console --name VideoConverter --icon assets/app.ico --paths src --collect-all fastapi --collect-all uvicorn --collect-all starlette --collect-all multipart --collect-data videoconverter run_web.py
+      - name: Collect bundled runtime licenses
+        run: python scripts/collect-licenses.py dist/VideoConverter/licenses
+      - name: Smoke test bundled launcher
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-binary "bin/ffmpeg.exe;bin" --add-binary "bin/ffprobe.exe;bin" --add-data "bin/FFmpeg-LICENSE.txt;licenses" --add-data "bin/FFmpeg-BUILD-CONFIG.txt;licenses" --collect-all PySide6 --add-data "assets/video-converter.svg;assets" run_gui.py
-          Compress-Archive -Path dist\VideoConverter\* -DestinationPath dist\VideoConverter-Portable-Windows-x64.zip -Force
-      - name: Build installer
+          $process = Start-Process -FilePath "dist\VideoConverter\VideoConverter.exe" -ArgumentList "--no-browser", "--port", "18765" -PassThru
+          try {
+            $healthy = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              try {
+                $health = Invoke-RestMethod "http://127.0.0.1:18765/api/health" -TimeoutSec 2
+                if ($health.status -eq "ok") { $healthy = $true; break }
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $healthy) { throw "Packaged Web launcher did not become healthy." }
+            if (-not $health.local_only) { throw "Packaged Web launcher did not report local-only mode." }
+            $homepage = Invoke-WebRequest "http://127.0.0.1:18765/" -TimeoutSec 5
+            if ($homepage.Content -notmatch "Visual trimming is available") { throw "Packaged Web UI static assets are missing." }
+            $sample = Join-Path $env:RUNNER_TEMP "vc-release-source.mp4"
+            $output = Join-Path $env:RUNNER_TEMP "vc-release-output"
+            New-Item -ItemType Directory -Force -Path $output | Out-Null
+            ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=160x120:rate=15" -t 2 -c:v libx264 -preset ultrafast $sample
+            $job = curl.exe --fail --silent --show-error -F "files=@$sample" -F "output_dir=$output" -F 'output_names=["windows-smoke"]' -F 'trim_ranges=[{"start":0.2,"end":1.8}]' -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mp4" -F "mode=quality" http://127.0.0.1:18765/api/jobs | ConvertFrom-Json
+            $result = $null
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+              Start-Sleep -Milliseconds 500
+              $result = Invoke-RestMethod "http://127.0.0.1:18765/api/jobs/$($job.id)"
+              if ($result.status -eq "completed") { break }
+              if ($result.status -in @("failed", "completed_with_errors")) { throw "Packaged conversion failed: $($result.message)" }
+            }
+            if ($result.status -ne "completed") { throw "Packaged conversion timed out." }
+            $converted = Join-Path $output "windows-smoke.mp4"
+            if (!(Test-Path $converted)) { throw "Converted Windows output is missing." }
+            $duration = [double](ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $converted)
+            if ([Math]::Abs($duration - 1.6) -gt 0.2) { throw "Unexpected trimmed output duration: $duration" }
+          } finally {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+          }
+      - name: Build portable ZIP and installer
         shell: pwsh
         run: |
+          Copy-Item LICENSE, README.md, docs\THIRD_PARTY_NOTICES.md -Destination "dist\VideoConverter"
+          Compress-Archive -Path "dist\VideoConverter" -DestinationPath "dist\VideoConverter-Portable-Windows-x64.zip" -Force
           choco install innosetup --yes --no-progress
-          iscc packaging\windows\installer.iss
-      - name: Verify installer and portable package
-        shell: pwsh
-        run: |
-          $installer = "dist-installer\VideoConverter-Setup-0.4.0.exe"
-          $archive = "dist\VideoConverter-Portable-Windows-x64.zip"
-          if (!(Test-Path $installer) -or !(Test-Path $archive)) { throw "Expected release files are missing." }
-          $portable = Join-Path $env:RUNNER_TEMP "VideoConverter-Portable"
-          Expand-Archive -Path $archive -DestinationPath $portable -Force
-          if (!(Test-Path (Join-Path $portable "VideoConverter.exe"))) { throw "Portable executable is missing." }
+          New-Item -ItemType Directory -Force "dist-installer" | Out-Null
+          iscc "/DAppVersion=$env:APP_VERSION" "packaging\windows\installer.iss"
+          $installer = "dist-installer\VideoConverter-Setup-$env:APP_VERSION.exe"
+          if (!(Test-Path $installer)) { throw "Installer output is missing: $installer" }
           $installDir = Join-Path $env:RUNNER_TEMP "VideoConverter-Installed"
           $result = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir" -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw "Silent installer failed with exit code $($result.ExitCode)." }
-          if (!(Test-Path (Join-Path $installDir "VideoConverter.exe"))) { throw "Installed executable is missing." }
+          if (!(Test-Path (Join-Path $installDir "VideoConverter.exe"))) { throw "Installed launcher is missing." }
       - uses: actions/upload-artifact@v6
         with:
-          name: release-windows
+          name: release-windows-x64
           path: |
             dist/VideoConverter-Portable-Windows-x64.zip
-            dist-installer/VideoConverter-Setup-0.4.0.exe
+            dist-installer/VideoConverter-Setup-*.exe
           if-no-files-found: error
 
   debian:
@@ -75,43 +108,182 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - name: Install native dependencies
+      - name: Resolve release version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_ENV"
+          fi
+      - name: Install system and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg dpkg-dev libegl1 libgl1 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
-      - name: Install application and build dependencies
-        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg dpkg-dev libegl1 libgl1 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 python3-fastapi python3-uvicorn python3-multipart
           python -m pip install --upgrade pip
-          python -m pip install -e ".[gui,web,build,test]"
+          python -m pip install -e ".[gui,web,test]" ruff
       - name: Lint, test and compile
         run: |
           ruff check .
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests
-      - name: Build Linux desktop application
-        run: |
-          pyinstaller --noconfirm --clean --windowed --name VideoConverter --paths src --collect-all PySide6 --add-data "assets/video-converter.svg:assets" run_gui.py
-      - name: Build Debian package
+          python -m compileall -q src tests run_web.py scripts/collect-licenses.py
+      - name: Build and inspect Debian package
         run: |
           chmod +x scripts/build-deb.sh
-          ./scripts/build-deb.sh 0.4.0
-          dpkg-deb --info dist/video-converter_0.4.0_amd64.deb
-          dpkg-deb --contents dist/video-converter_0.4.0_amd64.deb
-          sudo apt-get install -y ./dist/video-converter_0.4.0_amd64.deb
-          set +e
-          timeout 8s env QT_QPA_PLATFORM=offscreen video-converter
-          result=$?
-          set -e
-          test "$result" -eq 124
+          ./scripts/build-deb.sh "$APP_VERSION"
+          dpkg-deb --info "dist/video-converter_${APP_VERSION}_all.deb"
+          dpkg-deb --contents "dist/video-converter_${APP_VERSION}_all.deb"
+      - name: Install and exercise the packaged application
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y "./dist/video-converter_${APP_VERSION}_all.deb"
+          mkdir -p /tmp/vc-release-output
+          video-converter --no-browser --port 18765 > /tmp/video-converter-package.log 2>&1 &
+          server_pid=$!
+          cleanup() { kill "$server_pid" 2>/dev/null || true; }
+          trap cleanup EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18765/api/health > /tmp/vc-health.json; then break; fi
+            sleep 1
+          done
+          python3 -c "import json; d=json.load(open('/tmp/vc-health.json')); assert d['status']=='ok' and d['local_only']"
+          curl --fail --silent http://127.0.0.1:18765/ | grep -q "Visual trimming is available"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 -preset ultrafast /tmp/vc-release-source.mkv
+          curl --fail --silent --show-error \
+            -F "files=@/tmp/vc-release-source.mkv" \
+            -F "output_dir=/tmp/vc-release-output" \
+            -F 'output_names=["release-smoke"]' \
+            -F 'trim_ranges=[{"start":0.2,"end":1.8}]' \
+            -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mp4" -F "mode=quality" \
+            http://127.0.0.1:18765/api/jobs > /tmp/vc-job.json
+          job_id="$(python3 -c "import json; print(json.load(open('/tmp/vc-job.json'))['id'])")"
+          for attempt in $(seq 1 60); do
+            curl --fail --silent "http://127.0.0.1:18765/api/jobs/$job_id" > /tmp/vc-result.json
+            status="$(python3 -c "import json; print(json.load(open('/tmp/vc-result.json'))['status'])")"
+            [[ "$status" == "completed" ]] && break
+            [[ "$status" == "failed" || "$status" == "completed_with_errors" ]] && { cat /tmp/vc-result.json; exit 1; }
+            sleep 1
+          done
+          test -s /tmp/vc-release-output/release-smoke.mp4
+          duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/vc-release-output/release-smoke.mp4)"
+          python3 -c "assert abs(float('$duration')-1.6)<0.2, '$duration'"
       - uses: actions/upload-artifact@v6
         with:
-          name: release-debian
-          path: dist/video-converter_0.4.0_amd64.deb
+          name: release-linux-ubuntu-24.04
+          path: dist/video-converter_*_all.deb
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }} app bundle
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Resolve release version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_ENV"
+          fi
+      - name: Install FFmpeg prerequisite
+        run: brew install ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+      - name: Generate macOS application icon
+        run: |
+          python -m pip install pillow
+          mkdir -p dist/VideoConverter.iconset
+          python - <<'PY'
+          from PIL import Image
+          source = Image.open("assets/app.ico").convert("RGBA")
+          for size in (16, 32, 128, 256, 512):
+              for scale, suffix in ((1, ""), (2, "@2x")):
+                  pixels = size * scale
+                  icon = source.resize((pixels, pixels), Image.Resampling.LANCZOS)
+                  icon.save(f"dist/VideoConverter.iconset/icon_{size}x{size}{suffix}.png")
+          PY
+          iconutil -c icns dist/VideoConverter.iconset -o dist/VideoConverter.icns
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[gui,web,test]" pyinstaller ruff
+      - name: Lint, test and compile
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ruff check .
+          python -m unittest discover -s tests -v
+          python -m compileall -q src tests run_web.py scripts/collect-licenses.py
+      - name: Build macOS application bundle
+        run: |
+          pyinstaller --noconfirm --clean --windowed --name VideoConverter \
+            --icon dist/VideoConverter.icns --osx-bundle-identifier com.amirabbasrahimi.videoconverter \
+            --paths src --collect-all fastapi --collect-all uvicorn \
+            --collect-all starlette --collect-all multipart \
+            --collect-data videoconverter run_web.py
+          test -d dist/VideoConverter.app
+          python scripts/collect-licenses.py dist/macos-licenses
+          mkdir -p dist/VideoConverter.app/Contents/Resources
+          cp LICENSE README.md docs/THIRD_PARTY_NOTICES.md dist/VideoConverter.app/Contents/Resources/
+          cp -R dist/macos-licenses dist/VideoConverter.app/Contents/Resources/licenses
+      - name: Smoke test packaged Web server
+        run: |
+          dist/VideoConverter.app/Contents/MacOS/VideoConverter --no-browser --port 18765 >/tmp/vc-macos.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18765/api/health > /tmp/vc-macos-health.json; then break; fi
+            sleep 1
+          done
+          python3 -c "import json; d=json.load(open('/tmp/vc-macos-health.json')); assert d['status']=='ok' and d['local_only']"
+          curl --fail --silent http://127.0.0.1:18765/ | grep -q "Visual trimming is available"
+          mkdir -p /tmp/vc-macos-output
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 -preset ultrafast /tmp/vc-macos-source.mp4
+          curl --fail --silent --show-error \
+            -F "files=@/tmp/vc-macos-source.mp4" -F "output_dir=/tmp/vc-macos-output" \
+            -F 'output_names=["macos-smoke"]' -F 'trim_ranges=[{"start":0.2,"end":1.8}]' \
+            -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mp4" -F "mode=quality" \
+            http://127.0.0.1:18765/api/jobs > /tmp/vc-macos-job.json
+          job_id="$(python3 -c "import json; print(json.load(open('/tmp/vc-macos-job.json'))['id'])")"
+          for attempt in $(seq 1 60); do
+            curl --fail --silent "http://127.0.0.1:18765/api/jobs/$job_id" > /tmp/vc-macos-result.json
+            status="$(python3 -c "import json; print(json.load(open('/tmp/vc-macos-result.json'))['status'])")"
+            [[ "$status" == "completed" ]] && break
+            [[ "$status" == "failed" || "$status" == "completed_with_errors" ]] && { cat /tmp/vc-macos-result.json; exit 1; }
+            sleep 0.5
+          done
+          test -s /tmp/vc-macos-output/macos-smoke.mp4
+          duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/vc-macos-output/macos-smoke.mp4)"
+          python3 -c "assert abs(float('$duration')-1.6)<0.2, '$duration'"
+      - name: Create ZIP and DMG
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent dist/VideoConverter.app "dist/VideoConverter-macOS-${{ matrix.arch }}.zip"
+          mkdir -p dist/VideoConverter-dmg
+          cp -R dist/VideoConverter.app dist/VideoConverter-dmg/
+          ln -s /Applications dist/VideoConverter-dmg/Applications
+          cp LICENSE README.md docs/THIRD_PARTY_NOTICES.md dist/VideoConverter-dmg/
+          hdiutil create -volname VideoConverter -srcfolder dist/VideoConverter-dmg -ov -format UDZO "dist/VideoConverter-macOS-${{ matrix.arch }}.dmg"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: |
+            dist/VideoConverter-macOS-${{ matrix.arch }}.zip
+            dist/VideoConverter-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
 
   docker:
     name: Docker Web build and conversion smoke test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: Install FFmpeg and Compose
@@ -121,7 +293,7 @@ jobs:
       - name: Validate Compose and build image
         run: |
           docker compose -f docker-compose.web.yml config --quiet
-          mkdir -p input output
+          mkdir -p input output logs
           export VIDEO_UID="$(id -u)" VIDEO_GID="$(id -g)"
           docker compose -f docker-compose.web.yml up --build -d
       - name: Health and real conversion smoke test
@@ -132,17 +304,24 @@ jobs:
             sleep 2
           done
           python3 -c "import json; d=json.load(open('health.json')); assert d['status']=='ok' and d['containerized'] is True"
+          curl --fail --silent http://127.0.0.1:8765/ | grep -q "Visual trimming is available"
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 sample.mkv
-          curl --fail --silent --show-error -F "files=@sample.mkv" -F "output_dir=/output" -F 'output_names=["docker-smoke"]' -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mkv" -F "trim_start=0.2" -F "trim_end=1.8" -F "mode=target" -F "target_size_mb=2" http://127.0.0.1:8765/api/jobs > job.json
+          curl --fail --silent --show-error \
+            -F "files=@sample.mkv" -F "output_dir=/output" -F 'output_names=["docker-smoke"]' \
+            -F 'trim_ranges=[{"start":0.2,"end":1.8}]' \
+            -F "codec=h264" -F "quality=28" -F "preset=ultrafast" \
+            -F "container=mp4" -F "mode=quality" http://127.0.0.1:8765/api/jobs > job.json
           job_id="$(python3 -c "import json; print(json.load(open('job.json'))['id'])")"
-          for attempt in $(seq 1 120); do
+          for attempt in $(seq 1 60); do
             curl --fail --silent "http://127.0.0.1:8765/api/jobs/$job_id" > result.json
             status="$(python3 -c "import json; print(json.load(open('result.json'))['status'])")"
-            if [[ "$status" == "completed" ]]; then break; fi
-            if [[ "$status" == "failed" || "$status" == "completed_with_errors" ]]; then cat result.json; exit 1; fi
+            [[ "$status" == "completed" ]] && break
+            [[ "$status" == "failed" || "$status" == "completed_with_errors" ]] && { cat result.json; exit 1; }
             sleep 1
           done
-          test -s output/docker-smoke.mkv
+          test -s output/docker-smoke.mp4
+          duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 output/docker-smoke.mp4)"
+          python3 -c "assert abs(float('$duration')-1.6)<0.2, '$duration'"
           curl --fail --silent http://127.0.0.1:8765/api/logs > logs.json
       - name: Stop Docker service
         if: always()
@@ -150,9 +329,9 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, debian, docker]
-    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, debian, macos, docker]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -164,12 +343,15 @@ jobs:
           merge-multiple: true
       - name: Prepare release files and checksums
         run: |
+          set -euo pipefail
           mkdir -p release-files
           find release-assets -type f -exec cp {} release-files/ \;
           cd release-files
-          test -s VideoConverter-Setup-0.4.0.exe
-          test -s VideoConverter-Portable-Windows-x64.zip
-          test -s video-converter_0.4.0_amd64.deb
+          test -s "video-converter_${GITHUB_REF_NAME#v}_all.deb"
+          test -s "VideoConverter-Setup-${GITHUB_REF_NAME#v}.exe"
+          test -s "VideoConverter-Portable-Windows-x64.zip"
+          test -s "VideoConverter-macOS-arm64.dmg"
+          test -s "VideoConverter-macOS-x86_64.dmg"
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
       - uses: softprops/action-gh-release@v2

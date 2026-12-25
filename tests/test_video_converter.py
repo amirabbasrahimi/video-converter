@@ -101,6 +101,29 @@ class VideoConverterCoreTests(unittest.TestCase):
         self.assertLess(low, high)
         self.assertGreater(low, 0)
 
+    def test_estimate_output_size_range_scales_with_crf_and_preset(self):
+        from videoconverter.core import estimate_output_size_range
+        high_quality = estimate_output_size_range(
+            100_000_000, 100, "h264", quality=18, preset="medium"
+        )
+        smaller_quality = estimate_output_size_range(
+            100_000_000, 100, "h264", quality=30, preset="medium"
+        )
+        fast_preset = estimate_output_size_range(
+            100_000_000, 100, "h264", quality=23, preset="ultrafast"
+        )
+        slow_preset = estimate_output_size_range(
+            100_000_000, 100, "h264", quality=23, preset="slower"
+        )
+        self.assertGreater(high_quality[0], smaller_quality[0])
+        self.assertGreater(high_quality[1], smaller_quality[1])
+        self.assertGreater(fast_preset[0], slow_preset[0])
+        self.assertGreater(fast_preset[1], slow_preset[1])
+        with self.assertRaises(ValueError):
+            estimate_output_size_range(
+                100_000_000, 100, "h264", trim_start=0, trim_end=float("nan")
+            )
+
     def test_format_bytes(self):
         self.assertEqual(format_bytes(1024), "1.0 KB")
         self.assertEqual(format_bytes(0), "0.0 B")

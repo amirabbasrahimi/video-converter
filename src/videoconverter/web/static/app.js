@@ -1,5 +1,10 @@
 const $ = (id) => document.getElementById(id);
-const state = { files: [], jobId: null, uploadXhr: null, busy: false, polling: false, currentFolder: null, toastTimer: null, containerized: false };
+const state = {
+  files: [], jobId: null, uploadXhr: null, busy: false, polling: false,
+  currentFolder: null, currentFolderWritable: false, toastTimer: null,
+  containerized: false, ffmpegAvailable: false, trimEditingIndex: null, trimPreviewUrl: null,
+  trimDuration: 0, trimStart: 0, trimEnd: 0, trimMetadataReady: false,
+};
 const VIDEO_EXTENSIONS = new Set([
   ".3g2", ".3gp", ".asf", ".avi", ".flv", ".m2ts", ".m4v", ".mkv",
   ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".ogv", ".ts", ".vob", ".webm", ".wmv",
@@ -20,6 +25,85 @@ function formatBytes(bytes) {
   while (size >= 1024 && index < units.length - 1) { size /= 1024; index += 1; }
   return size.toFixed(1) + " " + units[index];
 }
+function formatTime(value) {
+  const centiseconds = Math.max(0, Math.round((Number(value) || 0) * 100));
+  const hours = Math.floor(centiseconds / 360000);
+  const minutes = Math.floor((centiseconds % 360000) / 6000);
+  const seconds = Math.floor((centiseconds % 6000) / 100);
+  const fraction = String(centiseconds % 100).padStart(2, "0");
+  const pad = (part) => String(part).padStart(2, "0");
+  return (hours ? pad(hours) + ":" : "") + pad(minutes) + ":" + pad(seconds) + "." + fraction;
+}
+function readVideoDuration(file) {
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    let settled = false;
+    const finish = (duration) => {
+      if (settled) return;
+      settled = true;
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(duration) && duration > 0 ? duration : null);
+    };
+    video.preload = "metadata";
+    video.onloadedmetadata = () => finish(video.duration);
+    video.onerror = () => finish(null);
+    video.src = url;
+  });
+}
+function estimateFileSize(item) {
+  const codec = $("codec").value;
+  const quality = Number($("quality").value);
+  const preset = $("preset").value;
+  const base = { h264: [0.45, 0.95, 23], h265: [0.30, 0.80, 28], vp9: [0.30, 0.85, 32] }[codec];
+  if (!base) return null;
+  let durationRatio = 1;
+  if (item.sourceDuration && item.trimEnd !== null) {
+    durationRatio = Math.max(0, Math.min(1, (item.trimEnd - item.trimStart) / item.sourceDuration));
+  }
+  const presetFactor = { ultrafast: 1.35, veryfast: 1.20, fast: 1.10, medium: 1, slow: 0.94, slower: 0.90 }[preset] || 1;
+  const crfFactor = Math.pow(2, (base[2] - quality) / 6);
+  const sourceBytes = item.file.size * durationRatio;
+  return [
+    Math.max(1, Math.round(sourceBytes * base[0] * crfFactor * presetFactor)),
+    Math.max(1, Math.round(sourceBytes * base[1] * crfFactor * presetFactor)),
+  ];
+}
+function updateSizeEstimates() {
+  const estimates = state.files.map(estimateFileSize).filter(Boolean);
+  if (!estimates.length) {
+    $("size-estimate").textContent = "Add a video to estimate the output size.";
+    return;
+  }
+  const low = estimates.reduce((sum, range) => sum + range[0], 0);
+  const high = estimates.reduce((sum, range) => sum + range[1], 0);
+  const ready = state.files.filter((item) => item.sourceDuration).length;
+  $("size-estimate").replaceChildren();
+  const strong = document.createElement("strong");
+  strong.textContent = "Estimated total: " + formatBytes(low) + "–" + formatBytes(high);
+  const small = document.createElement("small");
+  small.textContent = (ready === state.files.length
+    ? "Based on the selected videos, trim ranges, codec, CRF and preset."
+    : "Preliminary estimate from source file sizes; duration metadata is not available for every file.")
+    + " Actual output varies with scene complexity, resolution and audio.";
+  $("size-estimate").append(strong, small);
+}
+function reportClientError(message, details = {}) {
+  const payload = {
+    level: "error",
+    message: String(message || "Unknown browser error").slice(0, 1000),
+    stack: String(details.stack || "").slice(0, 2500),
+    source: String(details.source || "browser").slice(0, 300),
+  };
+  fetch("/api/logs/client", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => {});
+}
 function notify(message, error = false) {
   const toast = $("toast");
   toast.textContent = message;
@@ -30,9 +114,9 @@ function notify(message, error = false) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  $("start-conversion").disabled = busy || state.files.length === 0 || !$("output-dir").value.trim();
-  ["codec", "container", "preset", "quality", "mode", "target-size", "trim-start", "trim-end", "browse-folder", "file-input", "choose-files", "clear-queue", "output-dir"].forEach((id) => { $(id).disabled = busy; });
-  document.querySelectorAll(".name-input, .remove-file").forEach((el) => { el.disabled = busy; });
+  $("start-conversion").disabled = busy || !state.ffmpegAvailable || state.files.length === 0 || !$("output-dir").value.trim();
+  ["codec", "container", "preset", "quality", "mode", "target-size", "browse-folder", "file-input", "choose-files", "clear-queue", "output-dir"].forEach((id) => { $(id).disabled = busy; });
+  document.querySelectorAll(".name-input, .remove-file, .trim-open").forEach((el) => { el.disabled = busy; });
 }
 function updateQualityLabel() {
   const value = Number($("quality").value);
@@ -47,7 +131,15 @@ function addFiles(fileList) {
     if (!VIDEO_EXTENSIONS.has(extension(file.name))) continue;
     const duplicate = state.files.some((item) => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified);
     if (duplicate) continue;
-    state.files.push({ file, outputName: stem(file.name) + "_compressed", status: "Queued" });
+    const item = {
+      file, outputName: stem(file.name) + "_compressed", status: "Queued",
+      trimStart: 0, trimEnd: null, trimDuration: null, sourceDuration: null,
+    };
+    state.files.push(item);
+    readVideoDuration(file).then((duration) => {
+      item.sourceDuration = duration;
+      renderQueue();
+    });
     added += 1;
   }
   renderQueue();
@@ -67,7 +159,14 @@ function renderQueue() {
     const chip = document.createElement("span"); chip.className = "video-chip"; chip.textContent = "▶";
     const labels = document.createElement("div");
     const title = document.createElement("div"); title.className = "file-title"; title.textContent = item.file.name; title.title = item.file.name;
-    const subtitle = document.createElement("div"); subtitle.className = "file-subtitle"; subtitle.textContent = extension(item.file.name).replace(".", "").toUpperCase() || "VIDEO";
+    const subtitle = document.createElement("div"); subtitle.className = "file-subtitle";
+    const formatLabel = extension(item.file.name).replace(".", "").toUpperCase() || "VIDEO";
+    const trimLabel = item.trimStart > 0 || item.trimEnd !== null
+      ? " · Trim " + formatTime(item.trimStart || 0) + "–" + (item.trimEnd === null ? "End" : formatTime(item.trimEnd))
+      : "";
+    const estimate = estimateFileSize(item);
+    const estimateLabel = estimate ? " · Est. " + formatBytes(estimate[0]) + "–" + formatBytes(estimate[1]) : "";
+    subtitle.textContent = formatLabel + trimLabel + estimateLabel;
     labels.append(title, subtitle); fileName.append(chip, labels); nameCell.append(fileName);
 
     const sizeCell = document.createElement("td"); sizeCell.className = "muted"; sizeCell.textContent = formatBytes(item.file.size);
@@ -82,18 +181,154 @@ function renderQueue() {
     if (item.status.toLowerCase() === "failed") statusCell.classList.add("failed");
 
     const actionCell = document.createElement("td");
+    const actions = document.createElement("div"); actions.className = "queue-actions";
+    const hasTrim = item.trimStart > 0 || item.trimEnd !== null;
+    const trim = document.createElement("button");
+    trim.className = "trim-open" + (hasTrim ? " has-trim" : "");
+    trim.type = "button";
+    trim.textContent = hasTrim ? "Edit trim" : "Trim";
+    trim.setAttribute("aria-label", "Trim " + item.file.name);
+    trim.addEventListener("click", () => openTrimEditor(index));
     const remove = document.createElement("button"); remove.className = "remove-file"; remove.type = "button"; remove.textContent = "×";
     remove.setAttribute("aria-label", "Remove " + item.file.name);
     remove.addEventListener("click", () => { state.files.splice(index, 1); renderQueue(); setBusy(false); });
-    actionCell.append(remove);
+    actions.append(trim, remove);
+    actionCell.append(actions);
     row.append(nameCell, sizeCell, outputCell, statusCell, actionCell); body.append(row);
   });
   setBusy(state.busy || Boolean(state.jobId));
+  updateSizeEstimates();
 }
+function updateTrimUi() {
+  if (!state.trimMetadataReady || !state.trimDuration) return;
+  const duration = state.trimDuration;
+  const start = state.trimStart;
+  const end = state.trimEnd;
+  $("trim-start-slider").value = String(start);
+  $("trim-end-slider").value = String(end);
+  $("trim-start-time").textContent = formatTime(start);
+  $("trim-end-time").textContent = formatTime(end);
+  $("trim-full-duration").textContent = formatTime(duration);
+  $("trim-selected-duration").textContent = formatTime(end - start);
+  const left = Math.max(0, Math.min(100, start / duration * 100));
+  const right = Math.max(left, Math.min(100, end / duration * 100));
+  $("trim-selected-track").style.left = left + "%";
+  $("trim-selected-track").style.width = (right - left) + "%";
+}
+function releaseTrimPreview() {
+  const video = $("trim-video");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  if (state.trimPreviewUrl) URL.revokeObjectURL(state.trimPreviewUrl);
+  state.trimPreviewUrl = null;
+  state.trimEditingIndex = null;
+  state.trimDuration = 0;
+  state.trimMetadataReady = false;
+}
+function openTrimEditor(index) {
+  if (state.busy || !state.files[index]) return;
+  releaseTrimPreview();
+  const item = state.files[index];
+  state.trimEditingIndex = index;
+  state.trimStart = item.trimStart || 0;
+  state.trimEnd = 0;
+  $("trim-video-name").textContent = item.file.name;
+  $("trim-help").textContent = "Loading video preview…";
+  $("apply-trim").disabled = true;
+  $("trim-start-slider").disabled = true;
+  $("trim-end-slider").disabled = true;
+  $("trim-dialog").showModal();
+  state.trimPreviewUrl = URL.createObjectURL(item.file);
+  const video = $("trim-video");
+  video.src = state.trimPreviewUrl;
+  video.load();
+}
+function closeTrimEditor() {
+  if ($("trim-dialog").open) $("trim-dialog").close();
+  releaseTrimPreview();
+}
+function handleTrimMetadata() {
+  if (state.trimEditingIndex === null) return;
+  const duration = Number($("trim-video").duration);
+  if (!Number.isFinite(duration) || duration <= 0) {
+    $("trim-help").textContent = "The browser could not read this video's duration.";
+    reportClientError("Trim preview returned an invalid duration.", { source: "trim preview metadata" });
+    return;
+  }
+  const item = state.files[state.trimEditingIndex];
+  if (!item) return;
+  state.trimDuration = duration;
+  state.trimStart = Math.min(item.trimStart || 0, Math.max(0, duration - 0.01));
+  state.trimEnd = item.trimEnd === null ? duration : Math.min(item.trimEnd, duration);
+  if (state.trimEnd <= state.trimStart) {
+    state.trimStart = 0;
+    state.trimEnd = duration;
+  }
+  const step = Math.min(duration, duration >= 60 ? 0.1 : 0.01);
+  ["trim-start-slider", "trim-end-slider"].forEach((id) => {
+    $(id).min = "0";
+    $(id).max = String(duration);
+    $(id).step = String(step);
+    $(id).disabled = false;
+  });
+  state.trimMetadataReady = true;
+  $("trim-help").textContent = "Drag the start and end handles. The preview plays only inside the selected segment.";
+  $("apply-trim").disabled = false;
+  updateTrimUi();
+  $("trim-video").currentTime = state.trimStart;
+}
+function handleTrimStartInput() {
+  if (!state.trimMetadataReady) return;
+  const minGap = Math.min(state.trimDuration, Math.max(0.01, Math.min(0.1, state.trimDuration / 1000)));
+  state.trimStart = Math.min(Number($("trim-start-slider").value), state.trimEnd - minGap);
+  $("trim-video").currentTime = state.trimStart;
+  updateTrimUi();
+}
+function handleTrimEndInput() {
+  if (!state.trimMetadataReady) return;
+  const minGap = Math.min(state.trimDuration, Math.max(0.01, Math.min(0.1, state.trimDuration / 1000)));
+  state.trimEnd = Math.max(Number($("trim-end-slider").value), state.trimStart + minGap);
+  $("trim-video").currentTime = Math.max(state.trimStart, state.trimEnd - minGap / 2);
+  updateTrimUi();
+}
+function applyTrim() {
+  if (!state.trimMetadataReady || state.trimEditingIndex === null) return;
+  const item = state.files[state.trimEditingIndex];
+  if (!item) return;
+  const fullVideo = state.trimStart <= 0.001 && state.trimEnd >= state.trimDuration - 0.001;
+  item.trimStart = fullVideo ? 0 : Number(state.trimStart.toFixed(3));
+  item.trimEnd = fullVideo ? null : Number(state.trimEnd.toFixed(3));
+  item.trimDuration = state.trimDuration;
+  closeTrimEditor();
+  renderQueue();
+  notify(fullVideo ? "Full video selected." : "Visual trim applied to " + item.file.name + ".");
+}
+function resetTrim() {
+  if (!state.trimMetadataReady) return;
+  state.trimStart = 0;
+  state.trimEnd = state.trimDuration;
+  $("trim-video").currentTime = 0;
+  updateTrimUi();
+}
+
 async function api(url, options = {}) {
-  const response = await fetch(url, options);
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (error) {
+    reportClientError("Network request failed: " + error.message, { stack: error.stack, source: url });
+    throw error;
+  }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || "Request failed (" + response.status + ").");
+  if (!response.ok) {
+    const error = new Error(data.detail || "Request failed (" + response.status + ").");
+    reportClientError(error.message, {
+      stack: error.stack,
+      source: (options.method || "GET") + " " + url + " HTTP " + response.status,
+    });
+    throw error;
+  }
   return data;
 }
 function showProgress() {
@@ -151,7 +386,10 @@ function renderProgress(job) {
     $("progress-message").textContent = job.message;
     setBusy(false);
     if (job.status === "completed") notify("All videos were converted successfully.");
-    else if (job.status !== "cancelled") notify(job.message || "Some videos could not be converted.", true);
+    else if (job.status !== "cancelled") {
+      notify(job.message || "Some videos could not be converted.", true);
+      refreshLogs();
+    }
     return true;
   }
   return false;
@@ -179,8 +417,10 @@ function startUpload() {
   form.append("quality", $("quality").value);
   form.append("preset", $("preset").value);
   form.append("mode", $("mode").value);
-  form.append("trim_start", $("trim-start").value || "0");
-  if ($("trim-end").value.trim()) form.append("trim_end", $("trim-end").value);
+  form.append("trim_ranges", JSON.stringify(state.files.map((item) => ({
+    start: item.trimStart || 0,
+    end: item.trimEnd,
+  }))));
   if ($("mode").value === "target") form.append("target_size_mb", $("target-size").value);
   const xhr = new XMLHttpRequest(); xhr.open("POST", "/api/jobs");
   setBusy(true); showProgress();
@@ -200,12 +440,16 @@ function startUpload() {
     state.uploadXhr = null;
     let result = {}; try { result = JSON.parse(xhr.responseText); } catch { /* invalid response */ }
     if (xhr.status < 200 || xhr.status >= 300) {
+      reportClientError(result.detail || "Could not start conversion.", {
+        source: "POST /api/jobs HTTP " + xhr.status,
+      });
       notify(result.detail || "Could not start conversion.", true); $("progress-panel").classList.add("hidden"); setBusy(false); return;
     }
     state.jobId = result.id; pollJob();
   });
   xhr.addEventListener("error", () => {
     state.uploadXhr = null;
+    reportClientError("Could not reach the local VideoConverter service.", { source: "POST /api/jobs upload" });
     notify("Could not reach the local VideoConverter service.", true); $("progress-panel").classList.add("hidden"); setBusy(false);
   });
   xhr.addEventListener("abort", () => {
@@ -233,7 +477,12 @@ async function loadDirectory(path = null) {
   const query = path ? "?path=" + encodeURIComponent(path) : "";
   const data = await api("/api/directories" + query);
   state.currentFolder = data.current;
+  state.currentFolderWritable = Boolean(data.writable);
   $("folder-current").textContent = data.current; $("folder-current").title = data.current;
+  $("folder-access-note").textContent = state.currentFolderWritable
+    ? "This folder is writable and can be used for converted files."
+    : "This folder is read-only. Choose a writable output folder.";
+  $("select-folder").disabled = !state.currentFolderWritable;
   const roots = $("root-list"); roots.replaceChildren();
   const normalizedCurrent = data.current.replaceAll("\\", "/").toLowerCase();
   data.roots.forEach((root) => {
@@ -305,7 +554,8 @@ function initEvents() {
   $("folder-cancel").addEventListener("click", () => $("folder-dialog").close());
   $("root-list").addEventListener("change", (event) => loadDirectory(event.target.value).catch((error) => notify(error.message, true)));
   $("select-folder").addEventListener("click", () => { $("output-dir").value = state.currentFolder; $("folder-dialog").close(); setBusy(state.busy || Boolean(state.jobId)); });
-  $("quality").addEventListener("input", updateQualityLabel);
+  $("quality").addEventListener("input", () => { updateQualityLabel(); renderQueue(); });
+  $("preset").addEventListener("change", renderQueue);
   $("container").addEventListener("change", () => {
     if ($("container").value === "webm") $("codec").value = "vp9";
     else if ($("codec").value === "vp9") $("codec").value = "h264";
@@ -318,6 +568,7 @@ function initEvents() {
     $("quality").min = $("codec").value === "vp9" ? "0" : "18";
     $("quality").value = $("codec").value === "h265" ? "28" : $("codec").value === "vp9" ? "32" : "23";
     updateQualityLabel();
+    renderQueue();
   });
   $("mode").addEventListener("change", () => {
     const target = $("mode").value === "target";
@@ -325,17 +576,65 @@ function initEvents() {
     $("quality-field").classList.toggle("hidden", target);
   });
   $("refresh-logs").addEventListener("click", refreshLogs);
+  document.querySelector(".logs-panel").addEventListener("toggle", (event) => {
+    if (event.currentTarget.open) refreshLogs();
+  });
+  $("close-trim").addEventListener("click", closeTrimEditor);
+  $("cancel-trim").addEventListener("click", closeTrimEditor);
+  $("apply-trim").addEventListener("click", applyTrim);
+  $("reset-trim").addEventListener("click", resetTrim);
+  $("trim-start-slider").addEventListener("input", handleTrimStartInput);
+  $("trim-end-slider").addEventListener("input", handleTrimEndInput);
+  $("trim-video").addEventListener("loadedmetadata", handleTrimMetadata);
+  $("trim-video").addEventListener("error", () => {
+    if (state.trimEditingIndex === null) return;
+    $("trim-help").textContent = "This browser cannot preview this video's container or codec. Try an MP4/H.264 source, or use a browser that supports this media format.";
+    reportClientError("Browser cannot decode selected video in trim preview.", { source: "trim video element" });
+  });
+  $("trim-video").addEventListener("play", () => {
+    if (state.trimMetadataReady && (
+      $("trim-video").currentTime < state.trimStart ||
+      $("trim-video").currentTime >= state.trimEnd
+    )) $("trim-video").currentTime = state.trimStart;
+  });
+  $("trim-video").addEventListener("timeupdate", () => {
+    if (!state.trimMetadataReady) return;
+    const video = $("trim-video");
+    if (video.currentTime < state.trimStart) video.currentTime = state.trimStart;
+    else if (video.currentTime >= state.trimEnd) {
+      video.pause();
+      video.currentTime = state.trimStart;
+    }
+  });
+  $("trim-dialog").addEventListener("close", releaseTrimPreview);
+  window.addEventListener("error", (event) => {
+    reportClientError(event.message || "Uncaught browser error", {
+      stack: event.error && event.error.stack,
+      source: event.filename || "window error",
+    });
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason;
+    reportClientError(reason && reason.message ? reason.message : String(reason), {
+      stack: reason && reason.stack,
+      source: "unhandled promise rejection",
+    });
+  });
   $("start-conversion").addEventListener("click", startUpload);
   $("cancel-job").addEventListener("click", cancelJob);
   $("open-output").addEventListener("click", openOutputFolder);
 }
 async function initialize() {
-  initEvents(); updateQualityLabel();
+  initEvents(); updateQualityLabel(); setBusy(false);
   $("mode").dispatchEvent(new Event("change"));
   try {
     const health = await api("/api/health");
     $("version").textContent = "v" + health.version;
     state.containerized = Boolean(health.containerized);
+    state.ffmpegAvailable = Boolean(health.ffmpeg_available && health.ffprobe_available);
+    if (!state.ffmpegAvailable) {
+      notify("FFmpeg and FFprobe are required. Install both executables and ensure they are available on PATH.", true);
+    }
     const directories = await api("/api/directories");
     const videos = directories.directories.find((entry) => entry.name === "Videos");
     const containerOutput = directories.roots.find((entry) => entry.path === "/output");

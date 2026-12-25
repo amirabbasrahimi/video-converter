@@ -246,3 +246,66 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Final artifact upload step and GitHub Release action both passed.
 - GitHub PRs #1, #2 and #3 are merged into main. Main contains release workflow, packaging, Web features and final artifact flattening.
 - Current limitations disclosed in release notes/roadmap: desktop UI parity is deferred; output-size estimation remains heuristic; target-size mode has no resolution-aware feasible-range slider/preflight warning; Debian upgrade/uninstall, arm64, macOS and code signing are not verified. Release remains a prerelease, not a stable 0.4.0.
+
+
+## Session update — 2026-12-25: Web UX and diagnostics correction
+
+- User acceptance feedback identified three blockers in RC.3 Web: numeric-only trim, unusable Docker output-folder browsing, and ineffective Logs & Monitoring.
+- Worked locally on branch `fix/visual-trim-output-browser-diagnostics` from base `6f8df20`; no GitHub push, PR, tag or Release was created.
+- Implemented per-video visual trim with a browser video player, seeking, dual start/end timeline handles, segment duration, playback clamping and per-file trim ranges through the API and FFmpeg. Quality/CRF and two-pass target-size paths both use the per-file range.
+- Docker output browsing now starts at writable `/output`, lists only configured writable output roots, and rejects the read-only `/input` mount. Compose persists logs through host `./logs` and keeps the root filesystem read-only/non-root restrictions.
+- Diagnostics now capture browser errors/rejected promises, API/XHR failures, HTTP 4xx/5xx, request IDs, job lifecycle, FFmpeg pass errors and FFprobe stderr. Active and rotated logs are shown/exported; logs persist outside tmpfs.
+- Dockerfile installs runtime dependencies from Ubuntu 24.04 APT and installs the local project without PyPI build isolation. Web starts through `python -m uvicorn`.
+- Verified: Docker build and healthy container; API health HTTP 200; writable output picker; MP4/H.264 and MKV/H.264 browser previews; actual mouse-drag trim selection; playback bounded to selected segment; real 1-second trimmed output; independent per-file batch trim; target-size two-pass trim; browser diagnostic entry in UI; FFprobe stderr in persistent log; logs survive container recreation. Core unit tests passed 12/12. Python compileall, Node syntax, Compose config, HTML ID check and `git diff --check` passed.
+- Not verified: full FastAPI TestClient suite (httpx unavailable; isolated APT install stalled), Ruff, GitHub Actions, Windows native UI and macOS. Do not claim these passed.
+- Known limitation: browser preview depends on browser codec support; MP4/H.264 and MKV/H.264 are verified. Docker folder browsing is intentionally limited to explicitly mounted writable output roots (default `/output`).
+- The corrected Web container is currently running at `http://127.0.0.1:8765` for Amir's manual acceptance.
+- Full session report: `docs/SESSION_2026-12-25_WEB_UX_FIX.md`.
+- Next gate: Amir manually tests and approves. Only after approval run remaining TestClient/Ruff checks, push the branch, wait for CI, and then prepare a new release candidate.
+
+
+## Final follow-up verification — 2026-12-25
+
+- Trim readouts now display hundredths (e.g. `00:00.50`), and the full-video tolerance no longer discards small intentional trims. Range minimum-gap logic handles very short clips.
+- Client diagnostic payload fields now have explicit Pydantic length limits.
+- Latest source changes were copied into a fast local overlay image based on the already-built Ubuntu/FFmpeg/ Python APT runtime image, avoiding a second long dependency download. The production Dockerfile remains the reproducible Ubuntu APT-based build.
+- Latest container is `healthy`; API health and `/api/directories` both return HTTP 200, with `/output` writable.
+- Final Playwright acceptance passed with no application page errors: folder picker navigated to `/output/acceptance-test`; MKV/H.264 preview loaded; both handles were moved by mouse to 0.50s and 1.50s; player stopped at trim end and returned to trim start; FFmpeg output was exactly 1.0s; browser error appeared in Logs & Monitoring.
+- `GET /api/logs/download` returned HTTP 200 with a combined 101-line text log containing browser, FFmpeg and FFprobe diagnostics.
+- The full TestClient suite remains unrun for the previously recorded missing-httpx/network reason; do not mark it passed.
+
+
+- A local acceptance commit was created on the fix branch; the working tree is clean. This commit remains local; do not push until Amir explicitly accepts the manual test.
+
+
+## Session update — 2026-12-25: Cross-platform v0.4.0 release preparation
+
+- Canonical repository retained at `/home/amirabbas/Documents/Projects/VideoConverter`. The duplicate `/home/amirabbas/Documents/Projects/video-converter-rc3` was inventoried and removed: its source/docs/media had no unique files; it was a detached RC3 snapshot with a stale Docker diff and local venv. Prior remote packaging branches were confirmed ancestors of main.
+- Release target is stable `v0.4.0`; remote currently has only `v0.4.0-rc.3`. No final tag/release exists yet.
+- Cross-platform release architecture: canonical feature-complete local Web UI packaged for Ubuntu/Linux, Windows x64 and macOS (arm64 + Intel). Optional PySide6 native GUI remains source-only because it is not feature-equivalent to the Web UI.
+- Native non-Docker output browsing now spans filesystem roots/Windows drives and allows selection only of existing directories writable by the current user. Docker remains limited to explicit writable mounts.
+- Added CRF/preset/codec/trim-aware heuristic output size range, per-file and aggregate UI updates, recommended MP4/H.264/Medium/CRF 23 defaults, accessible hover/focus tooltips, FFmpeg/FFprobe health detection and OS-specific state/cache directories.
+- Reworked Debian packaging to install only the Web app, desktop launcher and APT-managed dependencies; built `dist/video-converter_0.4.0_all.deb`, inspected it, extracted it, imported it and ran a real trimmed conversion from the extracted package.
+- Replaced Windows-only release workflow with unified Windows x64 installer/portable ZIP, Ubuntu 24.04 .deb, macOS arm64/Intel DMG+ZIP, Docker smoke test and SHA256SUMS. Windows/macOS use PyInstaller Web launcher; FFmpeg/FFprobe are separate platform prerequisites, not redistributed. macOS/Windows signing is not configured.
+- Updated README, Installation, Release Notes, Roadmap, Third-party Notices and SECURITY docs. Added `run_web.py`, runtime-license collector and cross-platform release session report.
+- Local passed: core tests 13/13; compileall; Node syntax; shell syntax; workflow YAML parse; Compose config; diff check; .deb build/extract/import/trimmed conversion; native local output selection and conversion outside project under /tmp; Playwright estimate/tooltip/folder/visual-trim conversion E2E; Docker output mount boundary.
+- Local limitations: full FastAPI TestClient suite cannot run because httpx install is blocked by local package network access; Ruff unavailable. Both are required in GitHub CI. Windows/macOS build and clean .deb installation are pending GitHub Actions.
+- Corrected Docker Web app remains running at http://127.0.0.1:8765.
+- Full report: `docs/SESSION_2026-12-25_CROSS_PLATFORM_RELEASE_PREP.md`.
+- Next gate: commit and push feature branch, open PR, run PR CI and release workflow_dispatch on branch (builds artifacts without publishing), resolve all failures, merge, then tag `v0.4.0` to publish the complete release. No final release/tag has been created.
+
+
+## GitHub validation update — 2026-12-25
+
+- Branch pushed: `feat/v0.4.0-cross-platform-release`.
+- Pull Request: [#5 — Prepare VideoConverter v0.4.0 cross-platform release](https://github.com/amirabbasrahimi/video-converter/pull/5).
+- Commits on branch: `0ce8817` (release preparation), `f2cb37c` (first CI lint fixes), `e64868a` (final import formatting).
+- PR CI run `51688938339`: **passed**.
+- Manual release workflow-dispatch run `51688961892` (no publish because this is a branch, not a tag):
+  - Ubuntu 24.04 .deb build, install and trimmed conversion smoke: passed.
+  - Windows x64 PyInstaller launcher, FFmpeg conversion smoke, installer and portable ZIP build: passed.
+  - macOS arm64 app build, icon, FFmpeg conversion smoke, DMG and ZIP: passed.
+  - Docker build and real conversion smoke: passed.
+  - macOS x86_64 was still installing Homebrew FFmpeg/librsvg at last successful status query; its build/smoke remained pending.
+- A subsequent GitHub API poll failed because the local network proxy refused connections. This is a polling/access interruption, not evidence that the remote job failed. Resume checking run `51688961892` before merging.
+- Do not merge PR #5, create tag `v0.4.0`, or publish until macOS x86_64 also passes. The PR CI itself is green.

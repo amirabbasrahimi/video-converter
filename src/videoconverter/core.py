@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -40,6 +41,11 @@ def find_binary(name: str) -> str:
         base = Path(sys.executable).resolve().parent
         candidates.extend((base / "bin" / executable, Path(getattr(sys, "_MEIPASS", base)) / "bin" / executable))
     candidates.append(Path(__file__).resolve().parents[2] / "bin" / executable)
+    if sys.platform == "darwin":
+        candidates.extend((
+            Path("/opt/homebrew/bin") / executable,
+            Path("/usr/local/bin") / executable,
+        ))
     for candidate in candidates:
         if candidate.is_file():
             return str(candidate)
@@ -113,19 +119,54 @@ def target_video_bitrate(target_size_mb: float, duration_seconds: float,
     return video_bitrate
 
 
-def estimate_output_size_range(input_size: int, source_duration: float, codec: str,
-                               trim_start: float = 0.0, trim_end: float | None = None) -> tuple[int, int]:
+def estimate_output_size_range(
+    input_size: int,
+    source_duration: float,
+    codec: str,
+    trim_start: float = 0.0,
+    trim_end: float | None = None,
+    quality: int | None = None,
+    preset: str = "medium",
+) -> tuple[int, int]:
+    """Return a deliberately broad, CRF-aware estimate (not a size guarantee).
+
+    CRF is logarithmic: a six-point change is modelled as roughly a 2x
+    bitrate change. Source content and encoder behavior vary substantially,
+    so the output is a range rather than a single predicted byte count.
+    """
     if input_size <= 0 or source_duration <= 0:
-        raise ValueError("Input size and duration must be positive.")
+        raise ValueError("Input size and source duration must be positive.")
+    if not math.isfinite(source_duration) or not math.isfinite(trim_start):
+        raise ValueError("Duration and trim start must be finite.")
+    if trim_end is not None and not math.isfinite(trim_end):
+        raise ValueError("Trim end must be finite.")
     duration = source_duration - trim_start if trim_end is None else trim_end - trim_start
     if trim_start < 0 or duration <= 0 or duration > source_duration:
         raise ValueError("Invalid trim range.")
     ratios = {"h264": (0.45, 0.95), "h265": (0.30, 0.80), "vp9": (0.30, 0.85)}
+    reference_quality = {"h264": 23, "h265": 28, "vp9": 32}
     if codec not in ratios:
         raise ValueError("Unsupported video codec.")
+    if preset not in {"ultrafast", "veryfast", "fast", "medium", "slow", "slower"}:
+        raise ValueError("Unsupported encoder preset.")
+    selected_quality = reference_quality[codec] if quality is None else quality
+    maximum = 63 if codec == "vp9" else 51
+    if not 0 <= selected_quality <= maximum:
+        raise ValueError("Quality value is outside the supported range for this codec.")
+    preset_factor = {
+        "ultrafast": 1.35,
+        "veryfast": 1.20,
+        "fast": 1.10,
+        "medium": 1.00,
+        "slow": 0.94,
+        "slower": 0.90,
+    }[preset]
+    crf_factor = 2 ** ((reference_quality[codec] - selected_quality) / 6)
+    duration_ratio = duration / source_duration
+    estimated_source_bytes = input_size * duration_ratio
     low, high = ratios[codec]
-    estimated = input_size * 8 / source_duration * duration / 8
-    return int(estimated * low), int(estimated * high)
+    scale = crf_factor * preset_factor
+    return int(estimated_source_bytes * low * scale), int(estimated_source_bytes * high * scale)
 
 
 def build_ffmpeg_command(

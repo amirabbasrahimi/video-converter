@@ -12,13 +12,15 @@ services:
     environment:
       VIDEO_CONVERTER_DOCKER: "1"
       VIDEO_CONVERTER_ALLOWED_ROOTS: "/input:/output"
+      VIDEO_CONVERTER_OUTPUT_ROOTS: "/output"
       VIDEO_CONVERTER_WEB_JOB_DIR: "/tmp/video-converter-jobs"
-      VIDEO_CONVERTER_LOG_DIR: "/tmp/video-converter-logs"
+      VIDEO_CONVERTER_LOG_DIR: "/var/log/video-converter"
       VIDEO_CONVERTER_MAX_UPLOAD_BYTES: "1073741824"
       VIDEO_CONVERTER_MAX_TOTAL_UPLOAD_BYTES: "1610612736"
     volumes:
       - ./input:/input:ro
       - ./output:/output
+      - ./logs:/var/log/video-converter
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=2g
