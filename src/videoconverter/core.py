@@ -45,6 +45,7 @@ def find_binary(name: str) -> str:
         candidates.extend((
             Path("/opt/homebrew/bin") / executable,
             Path("/usr/local/bin") / executable,
+            Path("/opt/local/bin") / executable,
         ))
     for candidate in candidates:
         if candidate.is_file():

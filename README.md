@@ -62,7 +62,7 @@ Docker output browsing is restricted to writable mounted paths under /output. No
 Download the matching installer from GitHub Releases. FFmpeg and FFprobe are separate prerequisites on these platforms:
 
 - Windows: install FFmpeg and ensure both executables are on PATH.
-- macOS: brew install ffmpeg.
+- macOS Apple Silicon: `brew install ffmpeg`. Intel: install MacPorts and run `sudo port install ffmpeg`.
 
 The macOS builds are currently unsigned and not notarized; use Finder Control-click → Open on first launch.
 

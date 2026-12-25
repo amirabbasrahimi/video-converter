@@ -195,7 +195,24 @@ jobs:
           else
             echo "APP_VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_ENV"
           fi
-      - name: Install FFmpeg prerequisite
+      - name: Set up Intel FFmpeg from conda-forge
+        if: matrix.arch == 'x86_64'
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: ffmpeg-ci
+          create-args: ffmpeg=9.1.0=gpl_h7d80a67_102
+          cache-environment: true
+          init-shell: bash
+      - name: Add Intel FFmpeg tools to PATH
+        if: matrix.arch == 'x86_64'
+        shell: bash -el {0}
+        run: |
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -hide_banner -encoders | grep -q libx264
+          echo "$CONDA_PREFIX/bin" >> "$GITHUB_PATH"
+      - name: Install Apple Silicon FFmpeg prerequisite
+        if: matrix.arch == 'arm64'
         run: brew install ffmpeg
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1

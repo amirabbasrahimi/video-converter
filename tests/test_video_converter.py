@@ -1,11 +1,13 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from videoconverter.core import (
     EncodeSettings,
     build_ffmpeg_command,
     build_two_pass_commands,
+    find_binary,
     format_bytes,
     output_path_for,
     safe_output_stem,
@@ -14,6 +16,18 @@ from videoconverter.core import (
 
 
 class VideoConverterCoreTests(unittest.TestCase):
+    def test_finds_ffmpeg_in_macports_prefix(self):
+        with (
+            patch("videoconverter.core.sys.platform", "darwin"),
+            patch("videoconverter.core.shutil.which", return_value=None),
+            patch(
+                "videoconverter.core.Path.is_file",
+                autospec=True,
+                side_effect=lambda path: str(path) == "/opt/local/bin/ffmpeg",
+            ),
+        ):
+            self.assertEqual(find_binary("ffmpeg"), "/opt/local/bin/ffmpeg")
+
     def test_builds_h264_mp4_command(self):
         command = build_ffmpeg_command("ffmpeg", Path("input.mkv"), Path("output.mp4"), EncodeSettings())
         self.assertIn("libx264", command)
