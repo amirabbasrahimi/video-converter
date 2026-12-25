@@ -63,8 +63,24 @@ Choose the asset matching the Mac's processor:
 
 Install the FFmpeg prerequisite first:
 
+**Apple Silicon:** Homebrew
+
 ~~~bash
 brew install ffmpeg
+~~~
+
+**Intel:** MacPorts (recommended for current Intel macOS releases)
+
+Install MacPorts from [macports.org/install.php](https://www.macports.org/install.php), then run:
+
+~~~bash
+sudo port selfupdate
+sudo port install ffmpeg
+~~~
+
+The app searches Homebrew and MacPorts locations automatically. Verify both tools:
+
+~~~bash
 ffmpeg -version
 ffprobe -version
 ~~~
@@ -113,7 +129,13 @@ python run_web.py
 ### macOS
 
 ~~~bash
+# Apple Silicon:
 brew install python ffmpeg
+
+# Intel: install Python 3.11+ from python.org and MacPorts, then:
+sudo port selfupdate
+sudo port install ffmpeg
+
 git clone https://github.com/amirabbasrahimi/video-converter.git
 cd video-converter
 python3 -m venv .venv
@@ -176,7 +198,7 @@ Hover or keyboard-focus the help icon beside a setting for its explanation.
 
 ## Troubleshooting
 
-- FFmpeg not found: verify ffmpeg -version and ffprobe -version; both must be on PATH (macOS app bundles also check common Homebrew paths).
+- FFmpeg not found: verify ffmpeg -version and ffprobe -version; both must be on PATH (macOS app bundles check Homebrew and MacPorts locations).
 - Port 8765 busy: use python run_web.py --port 8766.
 - Output folder rejected: select an existing folder writable by your user. Docker destinations must be mounted under /output.
 - Browser cannot preview a trim source: preview depends on browser codec support. Try MP4/H.264 or another browser; FFmpeg may still support conversion even when browser preview does not.
