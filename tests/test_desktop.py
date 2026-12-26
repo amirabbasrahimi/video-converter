@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --disable-dev-shm-usage")
@@ -13,6 +14,7 @@ from videoconverter.desktop import (
     LocalWebServer,
     _decode_smoke_diagnostics,
     _smoke_test,
+    main,
 )
 
 
@@ -31,6 +33,21 @@ class EmbeddedDesktopIntegrationTests(unittest.TestCase):
             _smoke_test(self.app, window, timeout_ms=30_000)
         finally:
             server.stop()
+
+    def test_smoke_mode_exits_with_success_after_cleanup(self):
+        server = Mock()
+        with (
+            patch("videoconverter.desktop.sys.argv", ["VideoConverter", "--smoke-test"]),
+            patch("videoconverter.desktop.QApplication"),
+            patch("videoconverter.desktop.LocalWebServer", return_value=server),
+            patch("videoconverter.desktop.DesktopWindow"),
+            patch("videoconverter.desktop._smoke_test"),self.assertRaises(SystemExit) as raised
+        ):
+            main()
+        self.assertEqual(raised.exception.code, 0)
+        server.start.assert_called_once()
+        server.stop.assert_called_once()
+
 
 class DesktopSmokeDiagnosticsTests(unittest.TestCase):
     def test_empty_webengine_result_is_treated_as_not_ready(self):
