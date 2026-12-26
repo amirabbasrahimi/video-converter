@@ -326,6 +326,9 @@ def main() -> None:
     finally:
         server.stop()
 
+    if smoke_test:
+        raise SystemExit(0)
+
 
 if __name__ == "__main__":
     main()
