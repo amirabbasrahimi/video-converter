@@ -16,6 +16,17 @@ from .core import (
 )
 
 
+def parse_progress_seconds(value: str) -> float | None:
+    """Parse FFmpeg's out_time_us progress value; FFmpeg may emit N/A early on."""
+    try:
+        microseconds = int(value)
+    except (TypeError, ValueError):
+        return None
+    if microseconds < 0:
+        return None
+    return microseconds / 1_000_000
+
+
 class ConversionWorker(QThread):
     file_started = Signal(int, str)
     progress_changed = Signal(int, int)
@@ -70,19 +81,24 @@ class ConversionWorker(QThread):
                     self._process = process
                     messages: list[str] = []
                     assert process.stdout is not None
-                    for line in process.stdout:
-                        if self._cancel.is_set():
-                            process.terminate()
-                            break
-                        if "=" not in line:
-                            if line.strip():
-                                messages = (messages + [line.strip()])[-8:]
-                            continue
-                        key, value = line.strip().split("=", 1)
-                        if key == "out_time_us":
-                            seconds = int(value) / 1_000_000
-                            percent = min(100, round(seconds / duration * 100))
-                            self.progress_changed.emit(index, percent)
+                    try:
+                        for line in process.stdout:
+                            if self._cancel.is_set():
+                                process.terminate()
+                                break
+                            if "=" not in line:
+                                if line.strip():
+                                    messages = (messages + [line.strip()])[-8:]
+                                continue
+                            key, value = line.strip().split("=", 1)
+                            if key == "out_time_us":
+                                seconds = parse_progress_seconds(value)
+                                if seconds is None:
+                                    continue
+                                percent = min(100, round(seconds / duration * 100))
+                                self.progress_changed.emit(index, percent)
+                    finally:
+                        process.stdout.close()
                     return_code = process.wait()
                     self._process = None
                     if self._cancel.is_set():
@@ -97,6 +113,17 @@ class ConversionWorker(QThread):
                     temporary.replace(destination)
                     self.file_finished.emit(index, str(destination), before, after)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as exc:
+                    process = self._process
+                    if process and process.poll() is None:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                    if process and process.stdout and not process.stdout.closed:
+                        process.stdout.close()
+                    self._process = None
                     if temporary and temporary.exists():
                         temporary.unlink()
                     if self._cancel.is_set():

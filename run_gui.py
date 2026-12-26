@@ -1,4 +1,4 @@
-from videoconverter.gui import main
+from videoconverter.desktop import main
 
 if __name__ == "__main__":
     main()

@@ -1,122 +1,121 @@
 # VideoConverter — Installation and Usage
 
-VideoConverter 0.4.0 uses one local Web interface on Linux, Windows and macOS. The server binds to loopback only; the browser is the user interface. Docker is optional.
+[English](INSTALLATION.md) · [فارسی](INSTALLATION.fa.md)
+
+VideoConverter has two application entry points: standalone desktop apps for Linux, Windows and macOS, and a separate local Web application. Desktop and Web use the same frontend assets and conversion API. Desktop uses an embedded Qt WebEngine view inside its own application window; it does not open an external browser. Docker is supported for the Web edition only.
 
 ## Downloads
 
-Download the matching asset and verify it against SHA256SUMS from the same GitHub Release:
+Download the matching release asset from [GitHub Releases](https://github.com/amirabbasrahimi/video-converter/releases) and verify it using `SHA256SUMS` from the same release.
 
-| Platform | Release asset | Architecture |
-|---|---|---|
-| Ubuntu 24.04 | video-converter_0.4.0_all.deb | Python package; host FFmpeg architecture |
-| Windows | VideoConverter-Setup-0.4.0.exe | x64 |
-| Windows portable | VideoConverter-Portable-Windows-x64.zip | x64 |
-| macOS | VideoConverter-macOS-arm64.dmg / ZIP | Apple Silicon |
-| macOS | VideoConverter-macOS-x86_64.dmg / ZIP | Intel |
+| Platform | Release asset | Architecture | Interface |
+|---|---|---|---|
+| Ubuntu 24.04 | `video-converter_<version>_amd64.deb` | x86_64 | Native Qt desktop |
+| Windows installer | `VideoConverter-Setup-<version>.exe` | x64 | Native Qt desktop |
+| Windows portable | `VideoConverter-Portable-Windows-x64.zip` | x64 | Native Qt desktop |
+| macOS | `VideoConverter-macOS-arm64.dmg` / ZIP | Apple Silicon | Native Qt desktop |
+| macOS | `VideoConverter-macOS-x86_64.dmg` / ZIP | Intel | Native Qt desktop |
 
-The Debian package targets Ubuntu 24.04. Windows assets are x64. macOS assets are built on macOS 15 runners; earlier macOS versions have not yet been validated.
+The Linux DEB is architecture-specific because it contains a bundled PyInstaller/Qt runtime. It is currently built for Ubuntu 24.04 x86_64; do not install it on ARM64 or older distributions without a compatible build.
 
-## Ubuntu 24.04 — Debian package
+## Ubuntu 24.04 — Native desktop DEB
 
-The package installs the local Web application, a desktop-menu launcher, and its Python dependencies. APT installs FFmpeg automatically.
+1. Download `video-converter_<version>_amd64.deb` from the release page.
+2. Install it with APT:
 
-~~~bash
-sudo apt update
-sudo apt install ./video-converter_0.4.0_all.deb
-~~~
+```bash
+sudo apt install ./video-converter_<version>_amd64.deb
+```
 
-Launch **VideoConverter** from the application menu, or run:
+3. Open **VideoConverter** from the desktop application menu, or run:
 
-~~~bash
+```bash
 video-converter
-~~~
+```
 
-The launcher opens the browser at http://127.0.0.1:8765. Keep its terminal open while using the app; press Ctrl+C to stop the server.
+This is a standalone desktop application. It opens its own window with the shared VideoConverter interface; it does not open an external browser. The app starts the shared FastAPI conversion API on a random loopback-only port and stops it when the window closes. The port is not fixed at 8765 and is not exposed to the LAN. The package bundles Python, Qt and Qt WebEngine. APT installs FFmpeg and the required Linux system libraries.
 
-To remove:
+Remove it with:
 
-~~~bash
+```bash
 sudo apt remove video-converter
-~~~
+```
 
-## Windows — Installer
+## Windows — Native desktop installer
 
-1. Install FFmpeg and FFprobe from the official FFmpeg download page or a trusted Windows package provider.
-2. Ensure both ffmpeg.exe and ffprobe.exe are available in the system PATH.
-3. Verify in PowerShell:
+1. Install FFmpeg and FFprobe and ensure both executables are available on `PATH`.
+2. Verify in PowerShell:
 
-~~~powershell
+```powershell
 ffmpeg -version
 ffprobe -version
-~~~
+```
 
-4. Run VideoConverter-Setup-0.4.0.exe and launch VideoConverter from the Start Menu.
+3. Run `VideoConverter-Setup-<version>.exe` and launch VideoConverter from the Start Menu or desktop shortcut.
 
-The Windows installer is currently unsigned, so SmartScreen may display a publisher warning. Verify the download checksum before continuing. The launcher opens a console window for the local server and opens the browser. Keep the console window open while converting; press Ctrl+C there to stop the server. The portable ZIP contains the same application folder and does not install a Start Menu entry. Extract it and run VideoConverter.exe.
+The installer includes the native Qt application and Python runtime. It does not open a browser. The installer is currently unsigned, so Windows SmartScreen may show a publisher warning; verify SHA256 before running it.
 
-## macOS — DMG or ZIP
+## Windows — Native portable edition
 
-Choose the asset matching the Mac's processor:
+1. Download `VideoConverter-Portable-Windows-x64.zip`.
+2. Extract the complete `VideoConverter` folder to a location where you have write access.
+3. Install FFmpeg/FFprobe and add them to `PATH`.
+4. Run `VideoConverter.exe`.
 
-- Apple Silicon (M1/M2/M3/M4): VideoConverter-macOS-arm64.dmg
-- Intel: VideoConverter-macOS-x86_64.dmg
+The portable edition does not create an installation entry or require administrator access. Keep the extracted folder intact; do not move the executable out of its folder.
 
-Install the FFmpeg prerequisite first:
+## macOS — Native desktop app
 
-**Apple Silicon:** Homebrew
+Choose the correct architecture:
 
-~~~bash
+- Apple Silicon (M1/M2/M3/M4): `VideoConverter-macOS-arm64.dmg` or ZIP.
+- Intel: `VideoConverter-macOS-x86_64.dmg` or ZIP.
+
+Install FFmpeg first:
+
+```bash
 brew install ffmpeg
-~~~
+```
 
-**Intel:** MacPorts (recommended for current Intel macOS releases)
+Verify:
 
-Install MacPorts from [macports.org/install.php](https://www.macports.org/install.php), then run:
-
-~~~bash
-sudo port selfupdate
-sudo port install ffmpeg
-~~~
-
-The app searches Homebrew and MacPorts locations automatically. Verify both tools:
-
-~~~bash
+```bash
 ffmpeg -version
 ffprobe -version
-~~~
+```
 
-Open the DMG and drag **VideoConverter.app** to Applications. The ZIP contains the same app bundle.
+Open the DMG and drag **VideoConverter.app** to Applications, or extract the ZIP and move the app bundle to Applications. Launch it from Finder or Launchpad. It opens a standalone Qt WebEngine window, does not launch an external browser, and starts the shared API only on a random loopback port.
 
-These builds are currently unsigned and not notarized. On first launch, use Finder's Control-click → **Open**, then confirm the macOS warning. The app opens the browser and runs the local server as a background app; quit VideoConverter from the Dock or Activity Monitor when finished. Do not remove quarantine attributes for software you do not trust.
+macOS builds require macOS 14 Sonoma or newer (the bundled Qt runtime is built for macOS 14+). Builds are currently unsigned and not notarized. Gatekeeper may require Finder Control-click → **Open** on first launch. Do not remove quarantine attributes for software you do not trust.
 
-## Local Web — Install from source (no Docker)
+## Local Web edition — source installation
 
-Requirements: Python 3.10+, FFmpeg and FFprobe.
+This is a separate edition from the native desktop installers. Requirements: Python 3.10+, FFmpeg and FFprobe.
 
-### Linux
+### Linux / Ubuntu
 
-~~~bash
+```bash
 sudo apt update
 sudo apt install -y ffmpeg python3 python3-venv
 git clone https://github.com/amirabbasrahimi/video-converter.git
 cd video-converter
 ./install-web.sh
 ./run-web.sh
-~~~
+```
 
-If PyPI is unavailable on Ubuntu, install the distribution packages:
+If PyPI is unavailable, install Ubuntu's packaged Web dependencies and use the system-package installer mode:
 
-~~~bash
+```bash
 sudo apt install -y python3-fastapi python3-uvicorn python3-multipart python3-setuptools python3-wheel
 VIDEO_CONVERTER_USE_SYSTEM_PACKAGES=1 PYTHON_BIN=/usr/bin/python3 ./install-web.sh
 ./run-web.sh
-~~~
+```
 
 ### Windows PowerShell
 
 Install Python 3.10+ and FFmpeg/FFprobe, then:
 
-~~~powershell
+```powershell
 git clone https://github.com/amirabbasrahimi/video-converter.git
 cd video-converter
 py -3 -m venv .venv
@@ -124,18 +123,14 @@ py -3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -e ".[web]"
 python run_web.py
-~~~
+```
 
 ### macOS
 
-~~~bash
-# Apple Silicon:
+Install Python and FFmpeg, then:
+
+```bash
 brew install python ffmpeg
-
-# Intel: install Python 3.11+ from python.org and MacPorts, then:
-sudo port selfupdate
-sudo port install ffmpeg
-
 git clone https://github.com/amirabbasrahimi/video-converter.git
 cd video-converter
 python3 -m venv .venv
@@ -143,67 +138,47 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[web]"
 python run_web.py
-~~~
+```
 
-Open http://127.0.0.1:8765. Keep the terminal open; press Ctrl+C to stop. Use python run_web.py --port 8766 for another local port.
+Open http://127.0.0.1:8765. Keep the terminal open; press Ctrl+C to stop.
 
-## Docker — Web edition
+## Docker Web edition
 
 Install Docker Engine and the Docker Compose plugin using the official instructions for your distribution. From the repository root:
 
-~~~bash
+```bash
 mkdir -p input output logs
 export VIDEO_UID="$(id -u)" VIDEO_GID="$(id -g)"
 docker compose -f docker-compose.web.yml up --build -d
-~~~
+```
 
-Open http://127.0.0.1:8765. The Docker folder picker is intentionally restricted to writable mounted output paths under /output. Add videos through the browser or place them in input/. Persistent diagnostics are written to the host logs/ directory.
+Open http://127.0.0.1:8765. The Docker file picker is intentionally restricted to writable mounted paths under `/output`. Input is read-only; output and logs are host-mounted. Stop with:
 
-Stop:
-
-~~~bash
+```bash
 docker compose -f docker-compose.web.yml down
-~~~
+```
 
-The container runs as non-root, uses a read-only root filesystem, drops Linux capabilities and publishes only on host loopback. Do not expose it to a LAN or the public Internet. Input is read-only; output and logs are host-mounted. Docker cannot open the host file manager.
+The container runs as non-root, uses a read-only root filesystem, drops Linux capabilities and publishes only on host loopback. Do not expose it to a LAN or the public Internet without a separate security design.
 
-## Output destination
+## Desktop and Web feature parity
 
-In non-Docker local mode, the folder browser can navigate the local filesystem. The final destination must already exist and be writable by the current user. The editable path field also accepts an absolute path. The application does not elevate privileges.
+The desktop window and Web edition load the same frontend files and call the same FastAPI conversion service. The queue, drag-and-drop, visual trim editor, MP4/MKV/MOV/AVI/WebM formats, H.264/H.265/VP9 options, quality and target-size modes, progress, ETA, folder browser and diagnostics are therefore shared. Docker remains a Web-only deployment and restricts file access to mounted paths.
 
-In Docker mode, only explicitly mounted writable output roots are available (default /output). Mount another host directory and add its container path to VIDEO_CONVERTER_OUTPUT_ROOTS if another destination is required.
+## Web edition — compression and output
 
-## Compression settings
+Recommended Web defaults are MP4, H.264, Medium preset and CRF 23. The displayed size estimate is a heuristic range, not a sample encode or a guarantee. Source complexity, resolution, frame rate, audio and input encoding affect the result. Target-size mode uses two-pass encoding; exact bytes are not guaranteed.
 
-Recommended defaults are MP4, H.264, Medium preset and CRF 23. These are a broad compatibility/quality/size starting point, not a guarantee for every source.
-
-The live size estimate uses the selected files' sizes, browser-readable durations, trim ranges, codec, CRF and preset. It is intentionally shown as a range: scene complexity, source encoding, resolution, frame rate and audio can change the actual result. The estimate is not a measured sample encode or a promise. The final output size is shown after conversion.
-
-- Lower CRF: higher visual quality and generally larger output.
-- Higher CRF: smaller output and more visible quality loss.
-- Slower presets: more processing time, usually better compression efficiency.
-- Target-size mode: two-pass encoding aims for the requested size; exact bytes are not guaranteed.
-
-Hover or keyboard-focus the help icon beside a setting for its explanation.
-
-## Usage
-
-1. Add videos using the file picker or drag-and-drop.
-2. Select **Trim** beside a queued video to open the player and drag the independent start/end handles.
-3. Choose an output folder and edit output filenames if required.
-4. Keep the recommended settings unless you have a specific quality or size target.
-5. Start conversion and monitor per-file progress.
-6. Open **Logs & monitoring** to inspect or export local diagnostics.
-7. Verify the resulting files before deleting originals.
+In non-Docker mode, the folder browser can navigate the local filesystem. The destination must already exist and be writable by the current user. Docker mode is restricted to mounted writable paths under `/output`.
 
 ## Troubleshooting
 
-- FFmpeg not found: verify ffmpeg -version and ffprobe -version; both must be on PATH (macOS app bundles check Homebrew and MacPorts locations).
-- Port 8765 busy: use python run_web.py --port 8766.
-- Output folder rejected: select an existing folder writable by your user. Docker destinations must be mounted under /output.
-- Browser cannot preview a trim source: preview depends on browser codec support. Try MP4/H.264 or another browser; FFmpeg may still support conversion even when browser preview does not.
-- Docker Web unavailable: inspect docker compose -f docker-compose.web.yml logs -f and logs/application.log.
+- FFmpeg not found: verify `ffmpeg -version` and `ffprobe -version` in the same environment used to launch the app.
+- Linux GUI fails to start: launch `video-converter` from a terminal and inspect the Qt/PyInstaller error; confirm the APT-installed Qt system libraries are present.
+- Windows portable app fails after moving: extract the complete ZIP again; keep all bundled files together.
+- macOS app blocked: verify the checksum, then use Finder Control-click → Open. Builds are unsigned/not notarized.
+- Web port 8765 busy: use `python run_web.py --port 8766`.
+- Web output folder rejected: select an existing writable folder. Docker destinations must be mounted under `/output`.
 
 ## Security and privacy
 
-The local Web service binds to loopback and checks Host/Origin headers. Do not expose it through a reverse proxy or LAN without adding authentication, authorization and TLS. Source videos are processed locally. Browser uploads are staged temporarily and removed after processing. Application logs contain operational diagnostics, not media contents.
+The desktop edition embeds the Web UI in Qt WebEngine and starts the shared service on a random loopback-only port; the Web edition uses its configured loopback port. Both check Host/Origin headers. Do not expose it through a reverse proxy or LAN without authentication, authorization and TLS. Docker file access is restricted to explicit mounts. Logs contain operational diagnostics, not media contents.

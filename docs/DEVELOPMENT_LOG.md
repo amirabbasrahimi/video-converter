@@ -319,3 +319,89 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Release workflow run `51692530206` completed successfully for all jobs: Windows x64 installer/portable ZIP, Ubuntu 24.04 .deb install and conversion, macOS Apple Silicon DMG/ZIP, macOS Intel DMG/ZIP, and Docker build/conversion smoke. PR #6 CI run `51692514320` passed. Manual release dispatch did not publish because it was not a pushed version tag.
 - Manual workflow artifacts were uploaded for every platform. They are being downloaded locally for a final filename/size inventory.
 - Main is now at `f1b44bc`. No `v0.4.0` tag or final GitHub Release has been created yet; final tag push is the remaining publication gate.
+
+
+## Session update — 2026-12-25: Native desktop distribution correction (v0.4.1)
+
+- User clarified the product must have separate editions: local Web, native Linux, native Windows installer, native Windows portable and native macOS. The v0.4.0 DEB and Windows/macOS desktop wrappers launched the Web server/browser; this was a release architecture defect.
+- Created branch `fix/native-desktop-packages-v0.4.1` from main. Version bumped to 0.4.1.
+- Reworked Debian packaging to require a PyInstaller `run_gui.py` Qt bundle, install it under `/opt/video-converter`, add a `/usr/bin/video-converter` launcher and `.desktop` entry with `Terminal=false`, and declare `Architecture: amd64`. No FastAPI/Uvicorn/Web package is included.
+- PySide6 dependency narrowed to `PySide6-Essentials==6.12.1` for the release toolchain; PyInstaller's normal Qt hooks are used rather than `--collect-all`, reducing the tested Linux app bundle from 374 MB to 173 MB (uncompressed). The generated DEB is 51 MB, installed size 176,500 KB.
+- Updated release workflow design for native PySide6 builds on Windows, Linux and macOS. Windows installer and portable ZIP and macOS DMG/ZIP are intended to use `run_gui.py`; local cross-platform CI validation is still required.
+- Added `--smoke-test` to the Qt entrypoint. Added a native worker integration test and a robust parser for FFmpeg `out_time_us=N/A`. A real native worker test exposed the parser bug; fixed it and closed the FFmpeg stdout stream.
+- Local verification: Ruff passed; 31 unit/integration tests passed; compileall passed; native Qt entrypoint smoke passed; PyInstaller Linux bundle smoke passed; extracted DEB Qt smoke passed; DEB metadata and `.desktop` entry verified; no FastAPI/Uvicorn/Web app payload found; `ldd` scan found no missing ELF libraries.
+- Native worker real conversion test passed for a generated 1.5-second video-only MKV; output MP4 was probed for duration.
+- Competitive research and roadmap: added `docs/COMPETITIVE_RESEARCH_2026-12-25.md` and `docs/ROADMAP.md`. Findings: prioritize native/Web feature parity, sample-based size estimation, target-size optimizer with quality guardrails, visual trim modes, optional VMAF/SSIM, runtime hardware encoder detection, and later safe folder watching. Defer distributed workers, AI upscaling and a Rust rewrite until justified by profiling.
+- Important current limitations: native Qt GUI still has a smaller feature set than Web (visual trim, multi-container output, target-size mode, sample-based estimate and expanded diagnostics remain Web-only). macOS 14+ is required by the selected Qt wheel. Windows/macOS still require external FFmpeg/FFprobe. Windows/macOS builds are unsigned; macOS is not notarized.
+- Local DEB was built at `dist/video-converter_0.4.1_amd64.deb` (SHA256 `0ff07f7bc16c4c4b2c0adf6315625e0c2e6e75015515b4fbfc45f7c4b48e928e`). It was extracted and the bundled Qt app passed smoke test. APT installation on the host has not yet been performed.
+- No commit, push, PR, tag or GitHub v0.4.1 release has been created. The old v0.4.0 release remains unchanged.
+- Next gates: finish CI workflow optimization; install/upgrade the DEB on Ubuntu and verify a visible native window with no listening Web port; run PR CI and release workflow for Windows/macOS/Linux; merge and tag v0.4.1 only after all platform jobs pass. Then continue SEO/Persian docs and v0.5.0 Smart Compression work.
+
+
+## Follow-up — bilingual repository documentation
+
+- Added `README.fa.md` with Persian search phrases, native/Web edition distinction, download and install guidance.
+- Added `docs/INSTALLATION.fa.md` and language switches in the English/Persian README and installation pages.
+- Updated the English README title/description and feature/edition matrix for search intent (free/open-source video converter, video compressor, MP4/MKV conversion, FFmpeg, Linux/Windows/macOS).
+- GitHub repository About description/topics have not yet been changed; that requires a successful authenticated GitHub CLI session.
+
+
+## Follow-up — SEO metadata and local installer
+
+- Updated GitHub repository About description and 16 topics for natural English search discovery (video converter/compressor/transcoder, FFmpeg, Linux, Windows, macOS, etc.). Verified the metadata via `gh repo view`.
+- Created bilingual README and installation docs: `README.fa.md`, `docs/INSTALLATION.fa.md`, and language links from English pages. These documentation changes are on the current feature branch and are not yet on `main`.
+- Rebuilt final local candidate after adding icon validation: `dist/video-converter_0.4.1_amd64.deb`, 51 MB. Repeated all 31 tests, PyInstaller build, extracted package smoke, no-Web-payload check and APT upgrade simulation successfully.
+- Copied the candidate to `~/Downloads/VideoConverter-v0.4.1/video-converter_0.4.1_amd64.deb`; its adjacent `SHA256SUMS` verifies successfully.
+- The current `ci.yml` and `release.yml` still include `--collect-all PySide6 --collect-all shiboken6`; the optimized local build proved the default PyInstaller Qt hooks work and is smaller. A Desktop Commander approval prompt for the workflow cleanup / noninteractive sudo check is still awaiting the user's action; do not claim the workflows are optimized until verified.
+- GitHub About metadata is updated, but README and Persian docs await merge. No commit, push, PR, tag or v0.4.1 release yet.
+
+## Session update — 2026-12-25: Unified desktop/Web v0.5.0 candidate
+
+- User requirement: Linux, Windows installer/portable, macOS and browser Web must expose the same features and UI/UX. The two duplicate old desktop launchers must be removed/replaced; do not publish until package installation, logs and cross-platform CI are verified.
+- Replaced the separate legacy Qt widget UI with a standalone Qt WebEngine shell (`src/videoconverter/desktop.py`). It starts the shared FastAPI app on a dynamically assigned `127.0.0.1` port, embeds the same HTML/CSS/JS frontend as Web, and stops the local service when the window closes. It does not launch an external browser or expose the service to LAN.
+- The desktop UI now shares visual trim, output formats/codecs, CRF, size estimates, two-pass target-size mode, batch queue, progress/ETA, directory browser and diagnostics with the Web edition. Docker remains a Web deployment and limits file access to explicit mounts.
+- Added embedded Qt WebEngine feature-parity integration tests. Fixed the smoke-test JS diagnostics bridge by serializing its result as JSON and showing the window during WebEngine initialization. Fixed the FFmpeg worker parser for startup `out_time_us=N/A` and subprocess/stream cleanup.
+- Updated `tests/test_desktop.py`; full suite: **32 tests passed**. Ruff passed; compileall passed; Node JS syntax passed; Docker Compose config passed; license collector passed; `git diff --check` passed.
+- PyInstaller custom hooks limit Qt WebEngine packaging to the required runtime and language catalogs; optional QtQuick3D, QtVirtualKeyboard, QtSerialPort and QtWebEngineQuick components are pruned. QtQuickWidgets is retained because QtWebEngineWidgets links to it. The optional NMEA positioning plugin is removed because it alone referenced QtSerialPort.
+- Added runtime dependency license-closure collection. Each desktop bundle includes LGPL-2.1, LGPL-3.0, Python PSF 2.0, Qt WebEngine licensing and Qt third-party license catalog notices. PySide6 6.12.1 / PySide6-WebEngine 6.12.1.140 (Qt WebEngine 6.140.1) are pinned. The release must keep Qt WebEngine security updates current.
+- Local Linux frozen bundle smoke passed after pruning; ELF dependency scan found no missing libraries. QtWebEngineProcess remains executable.
+- Built candidate `dist/video-converter_0.5.0_amd64.deb`: 141 MB download, 432 MB installed size. SHA256: `487cf444c58bea759a7d69cb6a6177a9427efe93c2fdd4ccdb47a606828c5467`. DEB contents include the shared frontend, QtWebEngineProcess and license notices. `build-deb.sh` now preserves executable bits for QtWebEngineProcess.
+- APT simulation confirms a clean in-place upgrade from installed `video-converter 0.4.1` to `0.5.0`: 1 upgraded, 0 new, 0 removed. Actual package installation has not yet occurred because the noninteractive sudo capability check is awaiting the user's confirmation.
+- Old desktop entries discovered: package-owned `/usr/share/applications/video-converter.desktop` (will be replaced by APT upgrade) and user-local `/home/amirabbas/.local/share/applications/video-converter-web.desktop` (must be removed after confirming it is the stale browser launcher). Refresh desktop database after removal.
+- Local Docker Web service is `video-converter-web`, currently image `video-converter-web:0.4.0`, healthy on `127.0.0.1:8765`. `docker-compose.web.yml` now targets image `video-converter-web:0.5.0`; `docker compose up --build -d` is currently building/recreating the service. Bind-mounted `input/`, `output/`, `logs/` must be preserved; do not run `down --volumes`.
+- Updated bilingual README and installation docs, feature parity documentation, roadmap, competitive research, third-party notices, v0.5.0 release notes, Docker image tag, CI and release workflows. CI now runs QtWebEngine integration tests with Xvfb on Ubuntu and native Qt platforms on Windows/macOS. Release workflow builds Linux DEB, Windows installer/portable, macOS ARM64/Intel and Web Docker checks.
+- GitHub About description and 16 topics were updated and verified. README/docs changes are local on branch `fix/native-desktop-packages-v0.4.1`; branch has not yet been renamed, committed or pushed.
+- No commit, push, PR, tag or GitHub v0.5.0 release has been created. Public release publication remains gated on DEB install/upgrade and GUI verification, old launcher removal, Docker health/real Web conversion, GitHub PR CI, manual release workflow builds and verification of every platform asset/checksum.
+
+## Follow-up — package extraction, duplicate launcher and privilege boundary
+
+- Extracted the exact `video-converter_0.5.0_amd64.deb` into `/tmp/vc-deb-v050-extract` and ran its bundled executable. The embedded API started on `127.0.0.1:37865`, shared frontend loaded, parity smoke passed for target-size, visual trim, AVI/MKV/MOV/MP4/WebM, diagnostics, FFmpeg and FFprobe, then the API stopped cleanly. The packaged `QtWebEngineProcess` helper retained its executable bit.
+- The package contents check confirmed the shared `videoconverter/web/static/index.html` is present. `dpkg-deb --contents | grep -q` emits a SIGPIPE warning when grep exits early; CI/release checks were changed to write the full contents list to a file before grepping.
+- APT simulation: installed `video-converter 0.4.1` -> candidate `0.5.0`; 1 package upgraded, 0 newly installed, 0 removed. No package installation was performed.
+- Removed the stale user-local launcher `~/.local/share/applications/video-converter-web.desktop` and refreshed the user desktop database. The package-owned `/usr/share/applications/video-converter.desktop` remains until APT upgrades it.
+- Confirmed the earlier combined `start_process` containing `sudo` did not execute; Desktop Commander reports `sudo` is in its blockedCommands setting. Do not bypass this setting or change the security configuration. User must run the final `sudo apt install` command locally (or explicitly change the Desktop Commander policy) before the installed-app/upgrade gate can pass.
+- Docker Web v0.5.0 image build is running against the existing `video-converter-web` compose service. It preserves the `input/`, `output/` and `logs/` bind mounts and does not use `down --volumes`. Await health check and HTTP verification before marking the Web update complete.
+
+
+## Session: 2026-12-26 — Unified v0.5.1 release preparation
+
+### Engineering and architecture review
+- Revalidated the shared Desktop/Web architecture: stateless media/domain operations remain in `core.py`; conversion execution is isolated in `ConversionWorker`; the Qt shell hosts the shared frontend/API; FastAPI routes own local-Web transport and validation.
+- Existing cross-cutting request concerns use FastAPI HTTP middleware for request IDs, duration/status logging and exception reporting. This is the appropriate AOP-style boundary for this service; no generic aspect/decorator framework was introduced because it would add indirection without a second concrete use case.
+- Kept the OOP boundaries pragmatic: immutable dataclasses represent job/settings values, the worker owns its process/thread lifecycle, and the desktop shell owns its Qt lifecycle. No broad rewrite was attempted during release stabilization.
+
+### Verification performed
+- `QT_QPA_PLATFORM=xcb .venv-desktop/bin/python -m unittest discover -s tests -v`: 36 tests passed.
+- `.venv-desktop/bin/ruff check .`: all checks passed.
+- `node --check src/videoconverter/web/static/app.js`: passed.
+- `git diff --check`: passed.
+- Rebuilt Linux PyInstaller bundle from v0.5.1 source, pruned optional Qt components, collected 24 runtime licenses plus 5 Qt/LGPL notices, and built `dist/video-converter_0.5.1_amd64.deb`.
+- Linux packaged-app smoke test: embedded local API started on loopback, shared Web frontend loaded, parity smoke passed for target-size, visual trim, AVI/MKV/MOV/MP4/WebM, diagnostics, FFmpeg and FFprobe; API stopped cleanly.
+- Local Home filesystem check showed 14 GB free before current build activity. Temporary packaging directories are scheduled for cleanup after final artifact validation.
+
+### Release preparation
+- Bumped application metadata to 0.5.1 to ensure the package version is newer than the user's local `0.5.0+trimfix.2` candidate.
+- Updated Docker image tag, Windows installer fallback version, release workflow release-note path, bilingual README release-note links and added v0.5.1 release notes.
+- Persian README and Persian installation guide provide native-language discovery terms and download/install steps. Repository description/topics are to be updated separately after the final commit.
+- Docker image rebuild is still running slowly during Ubuntu APT package-index/package downloads. The previous v0.5.0 container remains healthy; it is not evidence that v0.5.1 Docker is ready.
+- Windows and macOS package builds remain gated on GitHub Actions native runners and must pass before publishing a stable cross-platform Release.

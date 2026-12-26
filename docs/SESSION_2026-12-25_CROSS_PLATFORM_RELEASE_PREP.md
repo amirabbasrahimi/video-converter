@@ -1,5 +1,7 @@
 # VideoConverter — Cross-platform v0.4.0 Release Preparation
 
+> Historical session report. Its product decision and status were superseded by v0.5.0: the desktop app now embeds the shared Web frontend through Qt WebEngine. Do not use the v0.4.0 status below as current release state.
+
 Date: 2026-12-25
 Target: Stable v0.4.0
 Status: Local implementation and Linux package smoke tests pass. Cross-platform GitHub Actions validation and publication remain pending.

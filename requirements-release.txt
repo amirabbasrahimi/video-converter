@@ -1,0 +1,11 @@
+# Reproducible cross-platform desktop release toolchain (2026-12-25).
+-r requirements-runtime.txt
+PySide6-Essentials==6.12.1
+PySide6-Addons==6.12.1
+PySide6-WebEngine==6.12.1.140
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+ruff==0.17.8
+
+# Test client compatible with the pinned Starlette release.
+httpx2==2.18.2

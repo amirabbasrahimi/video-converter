@@ -1,5 +1,7 @@
 # VideoConverter — Web UX and Diagnostics Correction
 
+> Historical session report. Its statement that native desktop parity was incomplete was superseded by the v0.5.0 shared Qt WebEngine frontend. The local Docker service is being updated to the same v0.5.0 code.
+
 Date: 2026-12-25
 Status: Local implementation ready for Amir's acceptance testing. Not pushed to GitHub; no PR, tag, or Release created.
 

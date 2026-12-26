@@ -23,11 +23,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+# Use the same pinned API runtime as the desktop and source-Web editions.
+# The venv's site-packages take precedence over Ubuntu's system packages.
+COPY requirements-runtime.txt /tmp/requirements-runtime.txt
+RUN pip install --no-cache-dir -r /tmp/requirements-runtime.txt
+
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 
-# Install only this local project. Runtime dependencies are provided by Ubuntu's
-# signed repositories and exposed through the venv; no PyPI build isolation.
+# Install the local application without resolving a second dependency set.
 RUN pip install --no-build-isolation --no-deps .
 
 FROM base AS web
