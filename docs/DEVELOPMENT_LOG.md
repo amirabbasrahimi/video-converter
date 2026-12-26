@@ -405,3 +405,15 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Persian README and Persian installation guide provide native-language discovery terms and download/install steps. Repository description/topics are to be updated separately after the final commit.
 - Docker image rebuild is still running slowly during Ubuntu APT package-index/package downloads. The previous v0.5.0 container remains healthy; it is not evidence that v0.5.1 Docker is ready.
 - Windows and macOS package builds remain gated on GitHub Actions native runners and must pass before publishing a stable cross-platform Release.
+
+
+## Session: 2026-12-26 — Cross-platform release gate corrections
+
+- Merged PR #8: replaced a stale Docker UI-copy assertion with a stable file-input DOM contract. The real Docker smoke conversion remains authoritative for Trim.
+- Merged PR #9: hardened Qt WebEngine smoke diagnostics for transient empty callback values on Windows; added `scripts/ensure-macos-webengine-helper.py` to install the helper app at Qt's expected macOS framework path; added tests for both.
+- Latest CI for PR #9 passed, including unit/integration tests, Ruff, native Linux package build and Docker image build.
+- Local Docker image was rebuilt explicitly with `--target web` (not the final CLI stage), Compose service recreated, health reported `version=0.5.1`, and a real MKV trim conversion produced a 1.600-second MP4. The temporary smoke video was deleted; the existing `input/`, `output/`, and `logs/` mounts were preserved.
+- Local native Debian package remains `dist/video-converter_0.5.1_amd64.deb`, SHA256 `0138c0f74f17fec5e9e034830d358f74bd853081b99e6ac080c8fbc0143ce544`; extracted package smoke passed.
+- Home filesystem is back to 14 GB free; generated old bundles and superseded local Debian candidates were removed, leaving only the v0.5.1 `.deb` in `dist/` (142 MiB). Build staging was reduced to 25 MiB.
+- The first v0.5.1 tag run was cancelled after three release-gate failures were diagnosed: stale Docker page text assertion, Qt WebEngine helper not copied into the macOS app bundle, and Windows smoke-test handling of empty diagnostics callback. No GitHub Release was published from that run.
+- After PR #8 and #9 merged, the v0.5.1 tag was recreated on main commit `9223f1d8effd3acbdb27679102979bd03126fa7a`. New release workflow run: `51979098912`; Windows, Linux, macOS and Docker matrix is currently running. Publish only if every job succeeds.

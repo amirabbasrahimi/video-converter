@@ -297,3 +297,15 @@ The user supplied a screenshot showing one successful local conversion: MKV 214 
 - Windows and macOS release assets are not yet built locally. The GitHub Actions release matrix must pass for Windows installer + portable, Ubuntu DEB, macOS arm64 + x86_64, and Docker before stable publication.
 - Persian SEO README and installation guide are present. GitHub repository description is bilingual and `farsi`/`persian` topics have been added.
 - Architecture review: `core.py` contains stateless domain/FFmpeg operations; immutable dataclasses represent settings/jobs; `ConversionWorker` owns Qt thread/process lifecycle; `desktop.py` owns embedded Qt WebEngine lifecycle; FastAPI middleware centralizes request IDs, timings and logging (AOP-style cross-cutting concern). No artificial aspect framework or broad rewrite was introduced during release stabilization.
+
+
+## Current release status — 2026-12-26
+
+- Current target: v0.5.1. Main includes merged PR #7 (unified UI/native desktop), #8 (Docker smoke selector), and #9 (Qt WebEngine cross-platform packaging corrections).
+- Latest PR CI passed (40 tests, including the new diagnostics and macOS helper tests, plus Ruff and static checks).
+- Local verified Linux installer: `dist/video-converter_0.5.1_amd64.deb` (142 MiB), SHA256 `0138c0f74f17fec5e9e034830d358f74bd853081b99e6ac080c8fbc0143ce544`. Extracted package smoke passed.
+- Local Docker Web image `video-converter-web:0.5.1` is running Healthy on `127.0.0.1:8765`; a real 0.2–1.8 s trim from a 2 s MKV produced a 1.6 s MP4. Temporary smoke media/output removed.
+- OOP/AOP review: responsibilities remain separated across stateless media core, immutable job/settings values, Qt conversion worker, desktop lifecycle, and FastAPI request middleware for request IDs/timing/logging. No artificial aspect framework or broad rewrite introduced.
+- Persian README, Persian install guide, bilingual repository description, and `farsi`/`persian` GitHub topics are present.
+- New release workflow run `51979098912` is building Windows installer + portable, Ubuntu `.deb`, macOS arm64 + x86_64, and Docker conversion smoke. Do not claim or publish complete until all matrix jobs succeed and release assets/checksums are visible.
+- Local cleanup: `dist/` contains only the latest `.deb`; build staging 25 MiB; Home has about 14 GB free.
