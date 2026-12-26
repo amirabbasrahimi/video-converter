@@ -279,7 +279,7 @@ jobs:
             sleep 2
           done
           python3 -c "import json; d=json.load(open('health.json')); assert d['status']=='ok' and d['containerized'] is True"
-          curl --fail --silent http://127.0.0.1:8765/ | grep -q "Visual trimming is available"
+          curl --fail --silent http://127.0.0.1:8765/ | grep -q 'id="file-input"'
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 sample.mkv
           curl --fail --silent --show-error \
             -F "files=@sample.mkv" -F "output_dir=/output" -F 'output_names=["docker-smoke"]' \
