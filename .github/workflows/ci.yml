@@ -40,7 +40,7 @@ jobs:
         run: xvfb-run -a python run_gui.py --smoke-test
       - name: Static validation
         run: |
-          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py
           node --check src/videoconverter/web/static/app.js
           bash -n scripts/build-deb.sh
           docker compose -f docker-compose.web.yml config --quiet
