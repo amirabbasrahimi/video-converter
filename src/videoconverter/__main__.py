@@ -31,7 +31,7 @@ def main() -> None:
             raise SystemExit(cli_main())
         finally:
             sys.argv = original
-    from .gui import main as gui_main
+    from .desktop import main as gui_main
     gui_main()
 
 

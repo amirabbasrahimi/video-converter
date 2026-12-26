@@ -1,94 +1,115 @@
-# VideoConverter
+# VideoConverter — Free Open-Source Video Converter & Compressor
 
-A cross-platform, local-first video converter. The same Web interface runs on Ubuntu/Linux, Windows and macOS, with optional Docker deployment.
+[English](README.md) · [فارسی](README.fa.md)
+
+VideoConverter is a free, open-source, local-first video converter and compressor powered by FFmpeg. It provides one shared interface across Linux, Windows, macOS and the local Web edition. Desktop builds open a standalone application window with an embedded Qt WebEngine view; they do not launch an external browser. Your media stays on your computer.
+
+## Choose your edition
+
+| Edition | Download / deployment | Interface |
+|---|---|---|
+| Linux (Ubuntu 24.04 x86_64) | `.deb` installer | Standalone desktop application with the shared UI |
+| Windows x64 | Setup `.exe` | Standalone desktop application with the shared UI |
+| Windows x64 | Portable `.zip` | Standalone desktop application with the shared UI; no installation |
+| macOS Apple Silicon / Intel | `.dmg` or `.zip` | Standalone desktop application with the shared UI |
+| Local Web | Python source install | Browser at `127.0.0.1` |
+| Docker Web | Docker Compose | Browser at `127.0.0.1`; mounted folders only |
+
+**Important:** Desktop installers open a standalone app window and do not launch an external browser. They run the same frontend and local conversion API as the Web edition on an ephemeral loopback port. The Web edition remains a separate browser entry point.
 
 ## Features
 
-- Visual per-video trimming with an actual browser video player, seeking and draggable start/end timeline handles.
-- MP4, MKV, MOV, AVI and WebM output with H.264, H.265/HEVC and VP9 compatibility checks.
-- Recommended defaults: MP4, H.264, Medium preset and CRF 23.
-- CRF-aware estimated output-size range that updates when files, trim points, codec, quality or preset change.
-- Two-pass target-size mode.
-- Batch queue, editable output names, collision-safe output paths and no source overwrite.
-- Local filesystem output selection in native mode; explicit mounted output roots in Docker.
-- Per-file and overall progress, elapsed time, ETA, logs and exportable diagnostics.
-- Hover and keyboard-focus help for compression settings.
-- Loopback-only local service; source videos are not sent to a remote server.
+### Desktop editions
+
+- Same frontend, controls, dialogs and workflow as the Web edition, hosted in a standalone Qt desktop window.
+- Add multiple videos, drag and drop files, or import a folder.
+- Edit output filenames before conversion.
+- Choose an output folder with the shared in-app directory browser.
+- H.264, H.265/HEVC and VP9 encoding where supported by the installed FFmpeg build; configurable quality (CRF), output format and encoding preset.
+- Visual trimming, CRF-based size estimates and two-pass target-size mode.
+- Batch conversion queue, per-file progress, ETA, cancellation and diagnostics.
+- Local FFmpeg processing; no media upload or cloud account.
+
+### Local Web edition
+
+- Visual per-video trimming with an in-browser video player and draggable in/out handles.
+- MP4, MKV, MOV, AVI and WebM output with supported codec choices.
+- CRF-based size estimate, two-pass target-size mode, editable output names and batch queue.
+- Output-folder browser, elapsed time, progress, logs and exportable diagnostics.
+- Runs locally; Docker mode restricts file access to explicitly mounted paths.
+
+The desktop and Web editions share the same frontend assets and conversion API, so features and UI changes are delivered together instead of being reimplemented in separate interfaces.
 
 ## Downloads
 
-GitHub Releases provide:
+Download installers and checksums from [GitHub Releases](https://github.com/amirabbasrahimi/video-converter/releases). See [installation and usage](docs/INSTALLATION.md).
 
-- Ubuntu 24.04 .deb package.
-- Windows x64 installer and portable ZIP.
-- macOS DMG and ZIP for Apple Silicon and Intel.
-- SHA256 checksums for all release assets.
+## Quick start — Ubuntu DEB (desktop)
 
-See [Installation and usage](docs/INSTALLATION.md) and [GitHub Releases](https://github.com/amirabbasrahimi/video-converter/releases).
+Download `video-converter_<version>_amd64.deb` from Releases, then:
 
-## Quick start — Ubuntu/Linux source install
+```bash
+sudo apt install ./video-converter_<version>_amd64.deb
+```
+
+Launch **VideoConverter** from the desktop application menu. The package includes Python, Qt WebEngine and the shared local application runtime; APT installs FFmpeg and required system libraries. The UI appears in its own application window; no external browser is opened.
+
+## Quick start — Windows and macOS desktop
+
+Download the matching desktop installer from GitHub Releases. macOS requires version 14 or newer. FFmpeg and FFprobe are currently separate prerequisites on Windows and macOS; see the installation guide.
+
+## Quick start — Local Web from source
 
 Requirements: Python 3.10+, FFmpeg and FFprobe.
 
-~~~bash
+```bash
 sudo apt update
 sudo apt install -y ffmpeg python3 python3-venv
 git clone https://github.com/amirabbasrahimi/video-converter.git
 cd video-converter
 ./install-web.sh
 ./run-web.sh
-~~~
+```
 
 Open http://127.0.0.1:8765.
 
 ## Quick start — Docker Web
 
-~~~bash
+```bash
 mkdir -p input output logs
 export VIDEO_UID="$(id -u)" VIDEO_GID="$(id -g)"
 docker compose -f docker-compose.web.yml up --build -d
-~~~
+```
 
 Open http://127.0.0.1:8765. Stop with:
 
-~~~bash
+```bash
 docker compose -f docker-compose.web.yml down
-~~~
+```
 
-Docker output browsing is restricted to writable mounted paths under /output. Non-Docker local mode can browse the filesystem and select any existing directory writable by the current user.
-
-## Windows and macOS
-
-Download the matching installer from GitHub Releases. FFmpeg and FFprobe are separate prerequisites on these platforms:
-
-- Windows: install FFmpeg and ensure both executables are on PATH.
-- macOS Apple Silicon: `brew install ffmpeg`. Intel: install MacPorts and run `sudo port install ffmpeg`.
-
-The macOS builds are currently unsigned and not notarized; use Finder Control-click → Open on first launch.
-
-## Compression estimates
-
-The size estimate is a heuristic range based on input file size, browser-readable duration, selected trim range, codec, CRF and preset. It is not a sample encode or a guarantee. Source complexity, resolution, frame rate, audio and input encoding can materially change the final size.
+Docker folder access is intentionally restricted to mounted paths. See [installation and usage](docs/INSTALLATION.md#docker-web-edition).
 
 ## Development
 
-~~~bash
-python -m pip install -e ".[gui,web,test]" ruff
+```bash
+python -m pip install -e ".[desktop,web,test]" -r requirements-release.txt
 ruff check .
 python -m unittest discover -s tests -v
-python -m compileall -q src tests run_web.py
-~~~
+python -m compileall -q src tests run_gui.py run_web.py
+```
 
-The optional native PySide6 desktop GUI remains available from source via python -m videoconverter; the downloadable cross-platform release is the feature-complete local Web interface.
+Run the desktop GUI from source with `python run_gui.py`, or the Web edition with `python run_web.py`.
 
 ## Documentation
 
-- [Installation and usage](docs/INSTALLATION.md)
+- [راهنمای نصب فارسی](docs/INSTALLATION.fa.md)
+- [Installation and usage — English](docs/INSTALLATION.md)
+- [Release notes](docs/RELEASE_NOTES_v0.5.1.md)
+- [Competitive research and product roadmap](docs/COMPETITIVE_RESEARCH_2026-12-25.md)
 - [Third-party notices](docs/THIRD_PARTY_NOTICES.md)
-- [Release notes](docs/RELEASE_NOTES_v0.4.0.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
 
-VideoConverter application code is licensed under MIT. FFmpeg and other third-party dependencies retain their respective licenses; see [Third-party notices](docs/THIRD_PARTY_NOTICES.md).
+VideoConverter application code is licensed under MIT. FFmpeg, Qt/PySide6 and other third-party components retain their respective licenses; see [third-party notices](docs/THIRD_PARTY_NOTICES.md).

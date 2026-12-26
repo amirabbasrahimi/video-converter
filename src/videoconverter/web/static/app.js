@@ -4,6 +4,8 @@ const state = {
   currentFolder: null, currentFolderWritable: false, toastTimer: null,
   containerized: false, ffmpegAvailable: false, trimEditingIndex: null, trimPreviewUrl: null,
   trimDuration: 0, trimStart: 0, trimEnd: 0, trimMetadataReady: false,
+  trimPreviewId: null, trimFallbackAttempted: false, trimFallbackActive: false, trimSession: 0,
+  compressionProfile: "balanced",
 };
 const VIDEO_EXTENSIONS = new Set([
   ".3g2", ".3gp", ".asf", ".avi", ".flv", ".m2ts", ".m4v", ".mkv",
@@ -116,14 +118,46 @@ function setBusy(busy) {
   state.busy = busy;
   $("start-conversion").disabled = busy || !state.ffmpegAvailable || state.files.length === 0 || !$("output-dir").value.trim();
   ["codec", "container", "preset", "quality", "mode", "target-size", "browse-folder", "file-input", "choose-files", "clear-queue", "output-dir"].forEach((id) => { $(id).disabled = busy; });
-  document.querySelectorAll(".name-input, .remove-file, .trim-open").forEach((el) => { el.disabled = busy; });
+  document.querySelectorAll(".compression-preset input, .name-input, .remove-file, .trim-open").forEach((el) => { el.disabled = busy; });
 }
 function updateQualityLabel() {
   const value = Number($("quality").value);
-  const label = $("codec").value === "vp9"
-    ? value <= 28 ? "Higher quality" : value <= 38 ? "Balanced" : "Smaller files"
-    : value <= 20 ? "Higher quality" : value <= 25 ? "Balanced" : "Smaller files";
+  const codec = $("codec").value;
+  const label = codec === "vp9"
+    ? value <= 27 ? "Higher quality" : value <= 35 ? "Balanced" : "Smaller files"
+    : codec === "h265"
+      ? value <= 23 ? "Higher quality" : value <= 31 ? "Balanced" : "Smaller files"
+      : value <= 20 ? "Higher quality" : value <= 25 ? "Balanced" : "Smaller files";
   $("quality-value").textContent = value + " · " + label;
+}
+function qualityForProfile(codec, profile) {
+  const values = {
+    h264: { smaller: 28, balanced: 23, quality: 19 },
+    h265: { smaller: 34, balanced: 28, quality: 22 },
+    vp9: { smaller: 40, balanced: 32, quality: 26 },
+  };
+  return values[codec][profile];
+}
+function renderCompressionProfile() {
+  document.querySelectorAll(".compression-preset").forEach((card) => {
+    const radio = card.querySelector("input");
+    card.classList.toggle("is-selected", radio.checked);
+  });
+}
+function applyCompressionProfile(profile) {
+  if (!["smaller", "balanced", "quality"].includes(profile)) return;
+  state.compressionProfile = profile;
+  const codec = $("codec").value;
+  $("quality").value = String(qualityForProfile(codec, profile));
+  $("preset").value = "medium";
+  renderCompressionProfile();
+  updateQualityLabel();
+  renderQueue();
+}
+function markCompressionCustom() {
+  state.compressionProfile = "custom";
+  document.querySelectorAll(".compression-preset input").forEach((radio) => { radio.checked = false; });
+  renderCompressionProfile();
 }
 function addFiles(fileList) {
   let added = 0;
@@ -215,6 +249,46 @@ function updateTrimUi() {
   $("trim-selected-track").style.left = left + "%";
   $("trim-selected-track").style.width = (right - left) + "%";
 }
+async function createServerTrimPreview() {
+  if (state.trimEditingIndex === null || state.trimFallbackAttempted) return;
+  const index = state.trimEditingIndex;
+  const session = state.trimSession;
+  const item = state.files[index];
+  if (!item) return;
+  state.trimFallbackAttempted = true;
+  state.trimMetadataReady = false;
+  state.trimDuration = 0;
+  $("apply-trim").disabled = true;
+  $("trim-start-slider").disabled = true;
+  $("trim-end-slider").disabled = true;
+  $("trim-help").textContent = "Preparing a compatible preview on this device…";
+  const form = new FormData();
+  form.append("file", item.file, item.file.name);
+  try {
+    const result = await api("/api/trim-preview", { method: "POST", body: form });
+    if (session !== state.trimSession || state.trimEditingIndex !== index || !$("trim-dialog").open) {
+      fetch("/api/trim-preview/" + encodeURIComponent(result.id), { method: "DELETE", keepalive: true }).catch(() => {});
+      return;
+    }
+    state.trimPreviewId = result.id;
+    state.trimDuration = Number(result.duration);
+    state.trimFallbackActive = true;
+    if (state.trimPreviewUrl) {
+      const oldUrl = state.trimPreviewUrl;
+      $("trim-video").removeAttribute("src");
+      $("trim-video").load();
+      URL.revokeObjectURL(oldUrl);
+      state.trimPreviewUrl = null;
+    }
+    $("trim-video").src = result.preview_url;
+    $("trim-video").load();
+  } catch (error) {
+    if (session !== state.trimSession) return;
+    $("trim-help").textContent = "Preview could not be prepared. " + error.message;
+    $("apply-trim").disabled = true;
+    reportClientError("Server-side trim preview failed: " + error.message, { source: "trim preview fallback" });
+  }
+}
 function releaseTrimPreview() {
   const video = $("trim-video");
   video.pause();
@@ -222,9 +296,17 @@ function releaseTrimPreview() {
   video.load();
   if (state.trimPreviewUrl) URL.revokeObjectURL(state.trimPreviewUrl);
   state.trimPreviewUrl = null;
+  if (state.trimPreviewId) {
+    const previewId = state.trimPreviewId;
+    state.trimPreviewId = null;
+    fetch("/api/trim-preview/" + encodeURIComponent(previewId), { method: "DELETE", keepalive: true }).catch(() => {});
+  }
+  state.trimSession += 1;
   state.trimEditingIndex = null;
   state.trimDuration = 0;
   state.trimMetadataReady = false;
+  state.trimFallbackAttempted = false;
+  state.trimFallbackActive = false;
 }
 function openTrimEditor(index) {
   if (state.busy || !state.files[index]) return;
@@ -250,15 +332,16 @@ function closeTrimEditor() {
 }
 function handleTrimMetadata() {
   if (state.trimEditingIndex === null) return;
-  const duration = Number($("trim-video").duration);
+  const browserDuration = Number($("trim-video").duration);
+  const duration = state.trimFallbackActive ? state.trimDuration : browserDuration;
   if (!Number.isFinite(duration) || duration <= 0) {
-    $("trim-help").textContent = "The browser could not read this video's duration.";
-    reportClientError("Trim preview returned an invalid duration.", { source: "trim preview metadata" });
+    createServerTrimPreview();
     return;
   }
   const item = state.files[state.trimEditingIndex];
   if (!item) return;
   state.trimDuration = duration;
+  item.sourceDuration = duration;
   state.trimStart = Math.min(item.trimStart || 0, Math.max(0, duration - 0.01));
   state.trimEnd = item.trimEnd === null ? duration : Math.min(item.trimEnd, duration);
   if (state.trimEnd <= state.trimStart) {
@@ -273,7 +356,9 @@ function handleTrimMetadata() {
     $(id).disabled = false;
   });
   state.trimMetadataReady = true;
-  $("trim-help").textContent = "Drag the start and end handles. The preview plays only inside the selected segment.";
+  $("trim-help").textContent = state.trimFallbackActive
+    ? "Preview prepared locally. Drag the handles to choose the segment."
+    : "Drag the start and end handles. The preview plays only inside the selected segment.";
   $("apply-trim").disabled = false;
   updateTrimUi();
   $("trim-video").currentTime = state.trimStart;
@@ -554,21 +639,38 @@ function initEvents() {
   $("folder-cancel").addEventListener("click", () => $("folder-dialog").close());
   $("root-list").addEventListener("change", (event) => loadDirectory(event.target.value).catch((error) => notify(error.message, true)));
   $("select-folder").addEventListener("click", () => { $("output-dir").value = state.currentFolder; $("folder-dialog").close(); setBusy(state.busy || Boolean(state.jobId)); });
-  $("quality").addEventListener("input", () => { updateQualityLabel(); renderQueue(); });
-  $("preset").addEventListener("change", renderQueue);
+  document.querySelectorAll(".compression-preset input").forEach((radio) => {
+    radio.addEventListener("change", () => applyCompressionProfile(radio.value));
+  });
+  $("quality").addEventListener("input", () => {
+    markCompressionCustom();
+    updateQualityLabel();
+    renderQueue();
+  });
+  $("preset").addEventListener("change", () => {
+    markCompressionCustom();
+    renderQueue();
+  });
   $("container").addEventListener("change", () => {
     if ($("container").value === "webm") $("codec").value = "vp9";
     else if ($("codec").value === "vp9") $("codec").value = "h264";
     $("codec").dispatchEvent(new Event("change"));
   });
   $("codec").addEventListener("change", () => {
-    if ($("codec").value === "vp9") $("container").value = "webm";
+    const codec = $("codec").value;
+    if (codec === "vp9") $("container").value = "webm";
     else if ($("container").value === "webm") $("container").value = "mp4";
-    $("quality").max = $("codec").value === "vp9" ? "63" : "30";
-    $("quality").min = $("codec").value === "vp9" ? "0" : "18";
-    $("quality").value = $("codec").value === "h265" ? "28" : $("codec").value === "vp9" ? "32" : "23";
-    updateQualityLabel();
-    renderQueue();
+    $("quality").max = codec === "h264" ? "30" : codec === "h265" ? "51" : "63";
+    $("quality").min = codec === "vp9" ? "0" : "18";
+    if (state.compressionProfile === "custom") {
+      const min = Number($("quality").min);
+      const max = Number($("quality").max);
+      $("quality").value = String(Math.max(min, Math.min(max, Number($("quality").value))));
+      updateQualityLabel();
+      renderQueue();
+    } else {
+      applyCompressionProfile(state.compressionProfile);
+    }
   });
   $("mode").addEventListener("change", () => {
     const target = $("mode").value === "target";
@@ -588,8 +690,12 @@ function initEvents() {
   $("trim-video").addEventListener("loadedmetadata", handleTrimMetadata);
   $("trim-video").addEventListener("error", () => {
     if (state.trimEditingIndex === null) return;
-    $("trim-help").textContent = "This browser cannot preview this video's container or codec. Try an MP4/H.264 source, or use a browser that supports this media format.";
-    reportClientError("Browser cannot decode selected video in trim preview.", { source: "trim video element" });
+    if (!state.trimFallbackAttempted) {
+      createServerTrimPreview();
+      return;
+    }
+    $("trim-help").textContent = "The compatible preview could not be played. You can still convert the original file without trimming.";
+    reportClientError("Browser could not play the server-generated trim preview.", { source: "trim video element" });
   });
   $("trim-video").addEventListener("play", () => {
     if (state.trimMetadataReady && (

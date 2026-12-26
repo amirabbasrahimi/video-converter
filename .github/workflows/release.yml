@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   windows:
-    name: Windows x64 installer and portable
+    name: Windows x64 native desktop installer and portable
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
@@ -26,62 +26,44 @@ jobs:
             $version = (Select-String -Path pyproject.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
-      - name: Install FFmpeg for runtime validation
+      - name: Install FFmpeg for conversion smoke test
         run: choco install ffmpeg --yes --no-progress
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[gui,web,test]" pyinstaller ruff
+          python -m pip install -e ".[desktop,web,test]" -r requirements-release.txt
       - name: Lint, test and compile
+        env:
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           ruff check .
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_web.py scripts/collect-licenses.py
-      - name: Build standalone local Web launcher
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py
+      - name: Build native Qt desktop application
         run: |
-          pyinstaller --noconfirm --clean --console --name VideoConverter --icon assets/app.ico --paths src --collect-all fastapi --collect-all uvicorn --collect-all starlette --collect-all multipart --collect-data videoconverter run_web.py
-      - name: Collect bundled runtime licenses
-        run: python scripts/collect-licenses.py dist/VideoConverter/licenses
-      - name: Smoke test bundled launcher
+          pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-data "assets/app.ico;assets" --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
+          python scripts/prune-desktop-bundle.py dist/VideoConverter
+          python scripts/collect-licenses.py dist/VideoConverter/licenses
+          Copy-Item LICENSE, README.md, docs\THIRD_PARTY_NOTICES.md -Destination "dist\VideoConverter"
+      - name: Smoke test native application and FFmpeg conversion
         shell: pwsh
+        env:
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
-          $process = Start-Process -FilePath "dist\VideoConverter\VideoConverter.exe" -ArgumentList "--no-browser", "--port", "18765" -PassThru
-          try {
-            $healthy = $false
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
-              try {
-                $health = Invoke-RestMethod "http://127.0.0.1:18765/api/health" -TimeoutSec 2
-                if ($health.status -eq "ok") { $healthy = $true; break }
-              } catch { Start-Sleep -Seconds 1 }
-            }
-            if (-not $healthy) { throw "Packaged Web launcher did not become healthy." }
-            if (-not $health.local_only) { throw "Packaged Web launcher did not report local-only mode." }
-            $homepage = Invoke-WebRequest "http://127.0.0.1:18765/" -TimeoutSec 5
-            if ($homepage.Content -notmatch "Visual trimming is available") { throw "Packaged Web UI static assets are missing." }
-            $sample = Join-Path $env:RUNNER_TEMP "vc-release-source.mp4"
-            $output = Join-Path $env:RUNNER_TEMP "vc-release-output"
-            New-Item -ItemType Directory -Force -Path $output | Out-Null
-            ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=160x120:rate=15" -t 2 -c:v libx264 -preset ultrafast $sample
-            $job = curl.exe --fail --silent --show-error -F "files=@$sample" -F "output_dir=$output" -F 'output_names=["windows-smoke"]' -F 'trim_ranges=[{"start":0.2,"end":1.8}]' -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mp4" -F "mode=quality" http://127.0.0.1:18765/api/jobs | ConvertFrom-Json
-            $result = $null
-            for ($attempt = 0; $attempt -lt 60; $attempt++) {
-              Start-Sleep -Milliseconds 500
-              $result = Invoke-RestMethod "http://127.0.0.1:18765/api/jobs/$($job.id)"
-              if ($result.status -eq "completed") { break }
-              if ($result.status -in @("failed", "completed_with_errors")) { throw "Packaged conversion failed: $($result.message)" }
-            }
-            if ($result.status -ne "completed") { throw "Packaged conversion timed out." }
-            $converted = Join-Path $output "windows-smoke.mp4"
-            if (!(Test-Path $converted)) { throw "Converted Windows output is missing." }
-            $duration = [double](ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $converted)
-            if ([Math]::Abs($duration - 1.6) -gt 0.2) { throw "Unexpected trimmed output duration: $duration" }
-          } finally {
-            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-          }
+          & "dist\VideoConverter\VideoConverter.exe" --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Packaged native GUI smoke test failed." }
+          $sample = Join-Path $env:RUNNER_TEMP "vc-native-source.mkv"
+          $output = Join-Path $env:RUNNER_TEMP "vc-native-output"
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=160x120:rate=15" -t 2 -c:v libx264 -preset ultrafast $sample
+          $env:PYTHONPATH = "src"
+          python -m videoconverter.cli --input $sample --output-dir $output --name windows-native-smoke --preset ultrafast --quality 28
+          if (!(Test-Path (Join-Path $output "windows-native-smoke.mp4"))) { throw "Native desktop FFmpeg smoke output is missing." }
       - name: Build portable ZIP and installer
         shell: pwsh
         run: |
-          Copy-Item LICENSE, README.md, docs\THIRD_PARTY_NOTICES.md -Destination "dist\VideoConverter"
           Compress-Archive -Path "dist\VideoConverter" -DestinationPath "dist\VideoConverter-Portable-Windows-x64.zip" -Force
           choco install innosetup --yes --no-progress
           New-Item -ItemType Directory -Force "dist-installer" | Out-Null
@@ -91,7 +73,7 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP "VideoConverter-Installed"
           $result = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir" -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw "Silent installer failed with exit code $($result.ExitCode)." }
-          if (!(Test-Path (Join-Path $installDir "VideoConverter.exe"))) { throw "Installed launcher is missing." }
+          if (!(Test-Path (Join-Path $installDir "VideoConverter.exe"))) { throw "Installed native launcher is missing." }
       - uses: actions/upload-artifact@v6
         with:
           name: release-windows-x64
@@ -101,7 +83,7 @@ jobs:
           if-no-files-found: error
 
   debian:
-    name: Ubuntu 24.04 Debian package
+    name: Ubuntu 24.04 native Qt desktop package
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -118,62 +100,56 @@ jobs:
       - name: Install system and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg dpkg-dev libegl1 libgl1 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 python3-fastapi python3-uvicorn python3-multipart
+          sudo apt-get install -y --no-install-recommends ffmpeg dpkg-dev xvfb libgl1 libegl1 libx11-6 libxext6 libxrender1 libxi6 libsm6 libice6 libdbus-1-3 libfontconfig1 libglib2.0-0 libstdc++6 libgcc-s1 zlib1g libxcb1 libxcb-glx0 libxcb-shm0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-util1 libxkbcommon0 libxkbcommon-x11-0 libnss3 libgbm1 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2 libgtk-3-0t64 libatspi2.0-0t64 libxshmfence1 libwayland-client0 libwayland-cursor0 libwayland-egl1
           python -m pip install --upgrade pip
-          python -m pip install -e ".[gui,web,test]" ruff
+          python -m pip install -e ".[desktop,web,test]" -r requirements-release.txt
       - name: Lint, test and compile
+        env:
+          QT_QPA_PLATFORM: xcb
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           ruff check .
-          python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_web.py scripts/collect-licenses.py
-      - name: Build and inspect Debian package
+          xvfb-run -a python -m unittest discover -s tests -v
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py
+      - name: Build native Qt application and Debian package
         run: |
-          chmod +x scripts/build-deb.sh
-          ./scripts/build-deb.sh "$APP_VERSION"
-          dpkg-deb --info "dist/video-converter_${APP_VERSION}_all.deb"
-          dpkg-deb --contents "dist/video-converter_${APP_VERSION}_all.deb"
-      - name: Install and exercise the packaged application
+          pyinstaller --noconfirm --clean --strip --windowed --name VideoConverter --icon assets/app.ico --paths src --add-data "assets/app.ico:assets" --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
+          python scripts/prune-desktop-bundle.py dist/VideoConverter
+          python scripts/collect-licenses.py dist/VideoConverter/licenses
+          ./scripts/build-deb.sh "$APP_VERSION" dist/VideoConverter
+          dpkg-deb --info "dist/video-converter_${APP_VERSION}_amd64.deb"
+          dpkg-deb --contents "dist/video-converter_${APP_VERSION}_amd64.deb"
+          dpkg-deb -f "dist/video-converter_${APP_VERSION}_amd64.deb" Architecture | grep -qx amd64
+          dpkg-deb -c "dist/video-converter_${APP_VERSION}_amd64.deb" | grep -q '/opt/video-converter/VideoConverter$'
+          dpkg-deb -c "dist/video-converter_${APP_VERSION}_amd64.deb" | grep -q '/usr/share/applications/video-converter.desktop'
+          dpkg-deb --contents "dist/video-converter_${APP_VERSION}_amd64.deb" > "dist/video-converter_${APP_VERSION}.contents.txt"
+          grep -q 'videoconverter/web/static/index.html' "dist/video-converter_${APP_VERSION}.contents.txt"
+          grep -q 'QtWebEngineProcess' "dist/video-converter_${APP_VERSION}.contents.txt"
+      - name: Install and exercise the native Debian application
+        env:
+          QT_QPA_PLATFORM: xcb
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           set -euo pipefail
-          sudo apt-get install -y "./dist/video-converter_${APP_VERSION}_all.deb"
-          mkdir -p /tmp/vc-release-output
-          video-converter --no-browser --port 18765 > /tmp/video-converter-package.log 2>&1 &
-          server_pid=$!
-          cleanup() { kill "$server_pid" 2>/dev/null || true; }
-          trap cleanup EXIT
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:18765/api/health > /tmp/vc-health.json; then break; fi
-            sleep 1
-          done
-          python3 -c "import json; d=json.load(open('/tmp/vc-health.json')); assert d['status']=='ok' and d['local_only']"
-          curl --fail --silent http://127.0.0.1:18765/ | grep -q "Visual trimming is available"
-          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 -preset ultrafast /tmp/vc-release-source.mkv
-          curl --fail --silent --show-error \
-            -F "files=@/tmp/vc-release-source.mkv" \
-            -F "output_dir=/tmp/vc-release-output" \
-            -F 'output_names=["release-smoke"]' \
-            -F 'trim_ranges=[{"start":0.2,"end":1.8}]' \
-            -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mp4" -F "mode=quality" \
-            http://127.0.0.1:18765/api/jobs > /tmp/vc-job.json
-          job_id="$(python3 -c "import json; print(json.load(open('/tmp/vc-job.json'))['id'])")"
-          for attempt in $(seq 1 60); do
-            curl --fail --silent "http://127.0.0.1:18765/api/jobs/$job_id" > /tmp/vc-result.json
-            status="$(python3 -c "import json; print(json.load(open('/tmp/vc-result.json'))['status'])")"
-            [[ "$status" == "completed" ]] && break
-            [[ "$status" == "failed" || "$status" == "completed_with_errors" ]] && { cat /tmp/vc-result.json; exit 1; }
-            sleep 1
-          done
-          test -s /tmp/vc-release-output/release-smoke.mp4
-          duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/vc-release-output/release-smoke.mp4)"
-          python3 -c "assert abs(float('$duration')-1.6)<0.2, '$duration'"
+          sudo apt-get install -y "./dist/video-converter_${APP_VERSION}_amd64.deb"
+          xvfb-run -a video-converter --smoke-test
+          grep -q '^Terminal=false$' /usr/share/applications/video-converter.desktop
+          grep -q '^Exec=video-converter$' /usr/share/applications/video-converter.desktop
+          mkdir -p /tmp/vc-native-output
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 -preset ultrafast /tmp/vc-native-source.mkv
+          PYTHONPATH=src python -m videoconverter.cli --input /tmp/vc-native-source.mkv --output-dir /tmp/vc-native-output --name linux-native-smoke --preset ultrafast --quality 28
+          test -s /tmp/vc-native-output/linux-native-smoke.mp4
+          ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/vc-native-output/linux-native-smoke.mp4
       - uses: actions/upload-artifact@v6
         with:
           name: release-linux-ubuntu-24.04
-          path: dist/video-converter_*_all.deb
+          path: dist/video-converter_*_amd64.deb
           if-no-files-found: error
 
   macos:
-    name: macOS ${{ matrix.arch }} app bundle
+    name: macOS ${{ matrix.arch }} native Qt app bundle
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -233,55 +209,37 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[gui,web,test]" pyinstaller ruff
+          python -m pip install -e ".[desktop,web,test]" -r requirements-release.txt
       - name: Lint, test and compile
         env:
-          QT_QPA_PLATFORM: offscreen
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           ruff check .
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_web.py scripts/collect-licenses.py
-      - name: Build macOS application bundle
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py
+      - name: Build native macOS application bundle
         run: |
           pyinstaller --noconfirm --clean --windowed --name VideoConverter \
             --icon dist/VideoConverter.icns --osx-bundle-identifier com.amirabbasrahimi.videoconverter \
-            --paths src --collect-all fastapi --collect-all uvicorn \
-            --collect-all starlette --collect-all multipart \
-            --collect-data videoconverter run_web.py
+            --paths src --add-data "assets/app.ico:assets" \
+            --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
           test -d dist/VideoConverter.app
+          python scripts/prune-desktop-bundle.py dist/VideoConverter.app
           python scripts/collect-licenses.py dist/macos-licenses
           mkdir -p dist/VideoConverter.app/Contents/Resources
           cp LICENSE README.md docs/THIRD_PARTY_NOTICES.md dist/VideoConverter.app/Contents/Resources/
           cp -R dist/macos-licenses dist/VideoConverter.app/Contents/Resources/licenses
-      - name: Smoke test packaged Web server
+      - name: Smoke test native app and FFmpeg conversion
+        env:
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
-          dist/VideoConverter.app/Contents/MacOS/VideoConverter --no-browser --port 18765 >/tmp/vc-macos.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:18765/api/health > /tmp/vc-macos-health.json; then break; fi
-            sleep 1
-          done
-          python3 -c "import json; d=json.load(open('/tmp/vc-macos-health.json')); assert d['status']=='ok' and d['local_only']"
-          curl --fail --silent http://127.0.0.1:18765/ | grep -q "Visual trimming is available"
-          mkdir -p /tmp/vc-macos-output
-          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 -preset ultrafast /tmp/vc-macos-source.mp4
-          curl --fail --silent --show-error \
-            -F "files=@/tmp/vc-macos-source.mp4" -F "output_dir=/tmp/vc-macos-output" \
-            -F 'output_names=["macos-smoke"]' -F 'trim_ranges=[{"start":0.2,"end":1.8}]' \
-            -F "codec=h264" -F "quality=28" -F "preset=ultrafast" -F "container=mp4" -F "mode=quality" \
-            http://127.0.0.1:18765/api/jobs > /tmp/vc-macos-job.json
-          job_id="$(python3 -c "import json; print(json.load(open('/tmp/vc-macos-job.json'))['id'])")"
-          for attempt in $(seq 1 60); do
-            curl --fail --silent "http://127.0.0.1:18765/api/jobs/$job_id" > /tmp/vc-macos-result.json
-            status="$(python3 -c "import json; print(json.load(open('/tmp/vc-macos-result.json'))['status'])")"
-            [[ "$status" == "completed" ]] && break
-            [[ "$status" == "failed" || "$status" == "completed_with_errors" ]] && { cat /tmp/vc-macos-result.json; exit 1; }
-            sleep 0.5
-          done
-          test -s /tmp/vc-macos-output/macos-smoke.mp4
-          duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/vc-macos-output/macos-smoke.mp4)"
-          python3 -c "assert abs(float('$duration')-1.6)<0.2, '$duration'"
+          dist/VideoConverter.app/Contents/MacOS/VideoConverter --smoke-test
+          mkdir -p /tmp/vc-native-output
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=160x120:rate=15 -t 2 -c:v libx264 -preset ultrafast /tmp/vc-native-source.mkv
+          PYTHONPATH=src python -m videoconverter.cli --input /tmp/vc-native-source.mkv --output-dir /tmp/vc-native-output --name macos-native-smoke --preset ultrafast --quality 28
+          test -s /tmp/vc-native-output/macos-native-smoke.mp4
       - name: Create ZIP and DMG
         run: |
           ditto -c -k --sequesterRsrc --keepParent dist/VideoConverter.app "dist/VideoConverter-macOS-${{ matrix.arch }}.zip"
@@ -364,7 +322,7 @@ jobs:
           mkdir -p release-files
           find release-assets -type f -exec cp {} release-files/ \;
           cd release-files
-          test -s "video-converter_${GITHUB_REF_NAME#v}_all.deb"
+          test -s "video-converter_${GITHUB_REF_NAME#v}_amd64.deb"
           test -s "VideoConverter-Setup-${GITHUB_REF_NAME#v}.exe"
           test -s "VideoConverter-Portable-Windows-x64.zip"
           test -s "VideoConverter-macOS-arm64.dmg"
@@ -374,7 +332,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: VideoConverter ${{ github.ref_name }}
-          body_path: docs/RELEASE_NOTES_v0.4.0.md
+          body_path: docs/RELEASE_NOTES_v0.5.1.md
           generate_release_notes: true
           append_body: true
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}

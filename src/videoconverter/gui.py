@@ -485,17 +485,28 @@ class MainWindow(QMainWindow):
 
 
 def main() -> None:
-    app = QApplication(sys.argv)
+    smoke_test = "--smoke-test" in sys.argv[1:]
+    app = QApplication([sys.argv[0]])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("Amir Abbas Rahimi")
     app.setStyle("Fusion")
     app.setStyleSheet(DARK_STYLE)
     app.setFont(QFont("Inter", 10))
     bundle_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
-    icon_path = bundle_root / "assets" / "video-converter.svg"
+    icon_path = bundle_root / "assets" / "app.ico"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
     window = MainWindow()
+    if smoke_test:
+        if app.windowIcon().isNull():
+            raise RuntimeError("The native desktop application icon could not be loaded.")
+        if window.start_button.isEnabled():
+            raise RuntimeError("The desktop GUI should start with an empty conversion queue.")
+        if not window.windowTitle().startswith(APP_NAME):
+            raise RuntimeError("The desktop window title is incorrect.")
+        window.close()
+        app.processEvents()
+        return
     window.show()
     sys.exit(app.exec())
 

@@ -2,7 +2,7 @@
   #define AppVersion GetEnv("APP_VERSION")
 #endif
 #if AppVersion == ""
-  #define AppVersion "0.4.0"
+  #define AppVersion "0.5.1"
 #endif
 
 #define AppName "VideoConverter"

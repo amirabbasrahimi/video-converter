@@ -3,7 +3,7 @@ services:
     build:
       context: .
       target: web
-    image: video-converter-web:0.4.0
+    image: video-converter-web:0.5.1
     container_name: video-converter-web
     init: true
     user: "${VIDEO_UID:-1000}:${VIDEO_GID:-1000}"

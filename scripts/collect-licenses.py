@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect runtime dependency license texts for PyInstaller release bundles."""
+"""Collect licenses for the desktop runtime dependency closure."""
 
 from __future__ import annotations
 
@@ -9,26 +9,20 @@ from importlib.metadata import distributions
 from pathlib import Path
 from shutil import copy2
 
-RUNTIME_DISTRIBUTIONS = {
+from packaging.markers import default_environment
+from packaging.requirements import Requirement
+
+ROOT_DISTRIBUTIONS = {
+    "pyside6-essentials",
+    "pyside6-addons",
+    "pyside6-webengine",
+    "shiboken6",
     "fastapi",
     "starlette",
     "uvicorn",
     "python-multipart",
-    "pydantic",
-    "pydantic-core",
-    "anyio",
-    "idna",
-    "sniffio",
-    "typing-extensions",
-    "annotated-types",
-    "typing-inspection",
-    "annotated-doc",
-    "click",
-    "h11",
-    "colorama",
     "pyinstaller",
 }
-
 LICENSE_NAME = re.compile(r"^(license|licence|copying|notice)([-_.].*)?$", re.IGNORECASE)
 
 
@@ -36,21 +30,44 @@ def normalized(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def runtime_dependency_closure(available: dict[str, object]) -> set[str]:
+    pending = list(ROOT_DISTRIBUTIONS)
+    selected: set[str] = set()
+    environment = default_environment()
+    while pending:
+        key = normalized(pending.pop())
+        if key in selected or key not in available:
+            continue
+        selected.add(key)
+        distribution = available[key]
+        for requirement_text in distribution.requires or []:
+            requirement = Requirement(requirement_text)
+            if requirement.marker and not requirement.marker.evaluate(environment=environment):
+                continue
+            dependency = normalized(requirement.name)
+            if dependency in available and dependency not in selected:
+                pending.append(dependency)
+    return selected
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: collect-licenses.py DESTINATION", file=sys.stderr)
         return 2
 
+    repository_root = Path(__file__).resolve().parents[1]
     destination = Path(sys.argv[1]).resolve()
     destination.mkdir(parents=True, exist_ok=True)
+    available = {
+        normalized(distribution.metadata.get("Name", "unknown")): distribution
+        for distribution in distributions()
+    }
+    selected = runtime_dependency_closure(available)
     records: list[tuple[str, str, str, list[str]]] = []
 
-    for distribution in sorted(distributions(), key=lambda item: normalized(item.metadata["Name"])):
+    for key in sorted(selected):
+        distribution = available[key]
         name = distribution.metadata.get("Name", "unknown")
-        key = normalized(name)
-        if key not in RUNTIME_DISTRIBUTIONS:
-            continue
-
         version = distribution.version
         license_expression = (
             distribution.metadata.get("License-Expression")
@@ -74,8 +91,22 @@ def main() -> int:
                 target = target_dir / (relative.parent.name + "-" + basename)
             copy2(source, target)
             copied.append(target.relative_to(destination).as_posix())
-
         records.append((name, version, license_expression, copied))
+
+    bundled_notice_files = [
+        "LGPL-2.1.txt",
+        "LGPL-3.0.txt",
+        "Python-PSF-2.0.txt",
+        "QtWebEngine-Licensing.html",
+        "Qt-Third-Party-Licenses.html",
+    ]
+    notice_paths: list[str] = []
+    for filename in bundled_notice_files:
+        source = repository_root / "packaging" / "licenses" / filename
+        if not source.is_file():
+            raise RuntimeError(f"Required third-party license notice is missing: {source}")
+        copy2(source, destination / filename)
+        notice_paths.append(filename)
 
     python_license_candidates = (
         Path(sys.base_prefix) / "LICENSE.txt",
@@ -84,35 +115,34 @@ def main() -> int:
     )
     python_license = next((path for path in python_license_candidates if path.is_file()), None)
     if python_license is None:
-        repository_license = Path(__file__).resolve().parents[1] / "licenses" / "Python-PSF-2.0.txt"
-        python_license = repository_license if repository_license.is_file() else None
-    if python_license:
-        target = destination / "Python-LICENSE.txt"
-        copy2(python_license, target)
-        python_path = target.relative_to(destination).as_posix()
-    else:
+        python_license = repository_root / "packaging" / "licenses" / "Python-PSF-2.0.txt"
+    if not python_license.is_file():
         raise RuntimeError("Python PSF license text is missing from the build environment and repository.")
+    copy2(python_license, destination / "Python-LICENSE.txt")
 
     lines = [
         "# Bundled runtime licenses",
         "",
-        "This file is generated during the release build. License texts found in the build environment are copied into this directory.",
+        "This file is generated during the release build. It identifies the runtime dependency closure and the license texts shipped with this desktop bundle.",
         "",
-        f"- Python {sys.version.split()[0]}: {python_path}",
+        f"- Python {sys.version.split()[0]}: Python-LICENSE.txt and Python-PSF-2.0.txt",
         "- VideoConverter application code: MIT; see the top-level LICENSE file.",
+        f"- Qt/PySide6 and Qt WebEngine notices: {', '.join(notice_paths)}",
+        "- Qt WebEngine source: https://code.qt.io/cgit/qt/qtwebengine.git/tree/?h=6.140.1",
+        "- PySide6 source: https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=6.12.1",
+        "",
+        "The desktop bundle uses the LGPL licensing path for Qt/PySide6 and Qt WebEngine. Qt WebEngine also embeds Chromium code with additional third-party license obligations; see the included QtWebEngine licensing page and Qt third-party license catalog.",
         "",
         "| Distribution | Version | Declared license | Included files |",
         "|---|---:|---|---|",
     ]
     for name, version, license_expression, copied in records:
-        included = ", ".join(copied) if copied else "No separate license file found; see upstream project metadata."
+        included = ", ".join(copied) if copied else "Covered by the included upstream notices above."
         license_label = license_expression.replace("|", "\\|").replace(chr(10), " ")
         lines.append(f"| {name} | {version} | {license_label} | {included} |")
 
     (destination / "BUNDLED_LICENSES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"Collected license metadata for {len(records)} runtime distributions into {destination}")
-    if not python_license:
-        print("WARNING: Python license text was not found in the build interpreter.", file=sys.stderr)
+    print(f"Collected licenses for {len(records)} runtime distributions and {len(notice_paths)} Qt/LGPL notices into {destination}")
     return 0
 
 

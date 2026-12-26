@@ -90,6 +90,15 @@ JOBS: dict[str, dict] = {}
 TASKS: dict[str, asyncio.Task] = {}
 PROCESSES: dict[str, asyncio.subprocess.Process] = {}
 MAX_STORED_JOBS = 30
+TRIM_PREVIEW_ROOT = JOB_ROOT / "trim-previews"
+TRIM_PREVIEWS: dict[str, dict] = {}
+MAX_TRIM_PREVIEW_BYTES = int(os.environ.get(
+    "VIDEO_CONVERTER_MAX_TRIM_PREVIEW_BYTES",
+    str(min(MAX_UPLOAD_BYTES, 5 * 1024**3)),
+))
+MAX_ACTIVE_TRIM_PREVIEWS = 3
+TRIM_PREVIEW_TTL_SECONDS = 30 * 60
+TRIM_PREVIEW_TIMEOUT_SECONDS = 180
 
 app = FastAPI(
     title="VideoConverter Local Web",
@@ -297,6 +306,141 @@ async def health():
         "containerized": containerized,
         **available,
     }
+
+
+def _remove_trim_preview(preview_id: str) -> None:
+    entry = TRIM_PREVIEWS.pop(preview_id, None)
+    if entry:
+        shutil.rmtree(entry["directory"], ignore_errors=True)
+
+
+def _expire_trim_previews() -> None:
+    now = time.monotonic()
+    expired = [
+        preview_id for preview_id, entry in TRIM_PREVIEWS.items()
+        if now - entry["created_at"] > TRIM_PREVIEW_TTL_SECONDS
+    ]
+    for preview_id in expired:
+        _remove_trim_preview(preview_id)
+
+
+@app.post("/api/trim-preview")
+async def create_trim_preview(file: Annotated[UploadFile, File()]):
+    original_name = Path((file.filename or "video").replace(chr(92), "/")).name
+    suffix = Path(original_name).suffix.lower()
+    if suffix not in VIDEO_EXTENSIONS:
+        await file.close()
+        raise HTTPException(400, "Unsupported video file type.")
+
+    _expire_trim_previews()
+    while len(TRIM_PREVIEWS) >= MAX_ACTIVE_TRIM_PREVIEWS:
+        oldest = min(TRIM_PREVIEWS, key=lambda key: TRIM_PREVIEWS[key]["created_at"])
+        _remove_trim_preview(oldest)
+
+    preview_id = uuid.uuid4().hex
+    directory = TRIM_PREVIEW_ROOT / preview_id
+    source = directory / ("source" + suffix)
+    preview = directory / "preview.webm"
+    size = 0
+    directory.mkdir(parents=True, exist_ok=False)
+    try:
+        with source.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_TRIM_PREVIEW_BYTES:
+                    raise HTTPException(
+                        413,
+                        f"Preview upload exceeds the {MAX_TRIM_PREVIEW_BYTES // 1024**3} GB preview limit.",
+                    )
+                output.write(chunk)
+        if size == 0:
+            raise HTTPException(400, "The selected video is empty.")
+
+        ffprobe = find_binary("ffprobe")
+        probe = await asyncio.to_thread(
+            subprocess.run,
+            [
+                ffprobe, "-v", "error", "-show_entries", "format=duration",
+                "-of", "json", str(source),
+            ],
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        duration = float(json.loads(probe.stdout)["format"]["duration"])
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError("The video duration is unavailable.")
+
+        ffmpeg = find_binary("ffmpeg")
+        await asyncio.to_thread(
+            subprocess.run,
+            [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
+                "-vf", "scale='min(960,iw)':-2:force_original_aspect_ratio=decrease",
+                "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8",
+                "-crf", "35", "-b:v", "0", "-g", "30", "-pix_fmt", "yuv420p",
+                "-c:a", "libopus", "-b:a", "64k", "-f", "webm", str(preview),
+            ],
+            capture_output=True, text=True, timeout=TRIM_PREVIEW_TIMEOUT_SECONDS, check=True,
+        )
+        if not preview.is_file() or preview.stat().st_size == 0:
+            raise RuntimeError("FFmpeg did not create a preview.")
+        source.unlink(missing_ok=True)
+        TRIM_PREVIEWS[preview_id] = {
+            "directory": directory,
+            "preview": preview,
+            "duration": duration,
+            "created_at": time.monotonic(),
+        }
+        logger.info(
+            "Created trim preview id=%s source=%s source_bytes=%d duration=%.3fs preview_bytes=%d",
+            preview_id, original_name, size, duration, preview.stat().st_size,
+        )
+        return {
+            "id": preview_id,
+            "duration": duration,
+            "preview_url": f"/api/trim-preview/{preview_id}",
+        }
+    except HTTPException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, KeyError, json.JSONDecodeError) as exc:
+        diagnostic = getattr(exc, "stderr", None) or getattr(exc, "stdout", None) or str(exc)
+        logger.warning(
+            "Could not prepare trim preview source=%s diagnostics=%s",
+            original_name, str(diagnostic)[-2000:],
+        )
+        shutil.rmtree(directory, ignore_errors=True)
+        raise HTTPException(
+            422,
+            "This video could not be prepared for preview. Check that it is a valid video and try again.",
+        ) from None
+    except Exception:
+        shutil.rmtree(directory, ignore_errors=True)
+        logger.exception("Unexpected trim preview failure source=%s", original_name)
+        raise HTTPException(500, "The video preview could not be created.") from None
+    finally:
+        await file.close()
+
+
+@app.get("/api/trim-preview/{preview_id}")
+async def get_trim_preview(preview_id: str):
+    entry = TRIM_PREVIEWS.get(preview_id)
+    if not entry or not entry["preview"].is_file():
+        raise HTTPException(404, "Video preview has expired. Open Trim again.")
+    if time.monotonic() - entry["created_at"] > TRIM_PREVIEW_TTL_SECONDS:
+        _remove_trim_preview(preview_id)
+        raise HTTPException(404, "Video preview has expired. Open Trim again.")
+    return FileResponse(
+        entry["preview"],
+        media_type="video/webm",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.delete("/api/trim-preview/{preview_id}")
+async def delete_trim_preview(preview_id: str):
+    _remove_trim_preview(preview_id)
+    return {"status": "deleted"}
 
 
 def _log_files() -> list[Path]:
