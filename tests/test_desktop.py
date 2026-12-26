@@ -8,7 +8,12 @@ os.environ.setdefault("VIDEO_CONVERTER_LOG_DIR", os.path.join(tempfile.gettempdi
 
 from PySide6.QtWidgets import QApplication
 
-from videoconverter.desktop import DesktopWindow, LocalWebServer, _smoke_test
+from videoconverter.desktop import (
+    DesktopWindow,
+    LocalWebServer,
+    _decode_smoke_diagnostics,
+    _smoke_test,
+)
 
 
 class EmbeddedDesktopIntegrationTests(unittest.TestCase):
@@ -26,6 +31,15 @@ class EmbeddedDesktopIntegrationTests(unittest.TestCase):
             _smoke_test(self.app, window, timeout_ms=30_000)
         finally:
             server.stop()
+
+class DesktopSmokeDiagnosticsTests(unittest.TestCase):
+    def test_empty_webengine_result_is_treated_as_not_ready(self):
+        self.assertIsNone(_decode_smoke_diagnostics(""))
+        self.assertIsNone(_decode_smoke_diagnostics("  "))
+        self.assertIsNone(_decode_smoke_diagnostics(None))
+
+    def test_json_diagnostics_are_decoded(self):
+        self.assertEqual(_decode_smoke_diagnostics('{"status":"ok"}'), {"status": "ok"})
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ jobs:
         run: |
           ruff check .
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py
       - name: Build native Qt desktop application
         run: |
           pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-data "assets/app.ico;assets" --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
@@ -111,7 +111,7 @@ jobs:
         run: |
           ruff check .
           xvfb-run -a python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py
       - name: Build native Qt application and Debian package
         run: |
           pyinstaller --noconfirm --clean --strip --windowed --name VideoConverter --icon assets/app.ico --paths src --add-data "assets/app.ico:assets" --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
@@ -217,7 +217,7 @@ jobs:
         run: |
           ruff check .
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py
       - name: Build native macOS application bundle
         run: |
           pyinstaller --noconfirm --clean --windowed --name VideoConverter \
@@ -225,6 +225,7 @@ jobs:
             --paths src --add-data "assets/app.ico:assets" \
             --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
           test -d dist/VideoConverter.app
+          python scripts/ensure-macos-webengine-helper.py dist/VideoConverter.app
           python scripts/prune-desktop-bundle.py dist/VideoConverter.app
           python scripts/collect-licenses.py dist/macos-licenses
           mkdir -p dist/VideoConverter.app/Contents/Resources

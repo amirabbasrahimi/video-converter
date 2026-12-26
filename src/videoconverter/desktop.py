@@ -189,6 +189,20 @@ class DesktopWindow(QMainWindow):
         event.accept()
 
 
+def _decode_smoke_diagnostics(value: object) -> dict | None:
+    """Decode Qt WebEngine's JSON callback; empty values mean JS is not ready yet."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        payload = value.strip()
+        if not payload or payload in {"undefined", "null"}:
+            return None
+        decoded = json.loads(payload)
+    else:
+        decoded = value
+    return decoded if isinstance(decoded, dict) else None
+
+
 def _smoke_test(app: QApplication, window: DesktopWindow, timeout_ms: int = 20_000) -> None:
     loop = QEventLoop()
     result: dict[str, object] = {"loaded": False, "diagnostics": None}
@@ -229,13 +243,18 @@ def _smoke_test(app: QApplication, window: DesktopWindow, timeout_ms: int = 20_0
         QTimer.singleShot(100, poll_diagnostics)
 
     def on_diagnostics(value) -> None:
-        if value is None:
+        try:
+            diagnostics = _decode_smoke_diagnostics(value)
+        except json.JSONDecodeError as exc:
+            result["diagnostics"] = {
+                "error": f"Invalid JSON from desktop UI diagnostics: {exc}; value={value!r}"
+            }
+            loop.quit()
+            return
+        if diagnostics is None:
             QTimer.singleShot(100, poll_diagnostics)
             return
-        try:
-            result["diagnostics"] = json.loads(value) if isinstance(value, str) else value
-        except json.JSONDecodeError as exc:
-            result["diagnostics"] = {"error": f"Invalid JSON from desktop UI diagnostics: {exc}"}
+        result["diagnostics"] = diagnostics
         loop.quit()
 
     window.view.loadFinished.connect(on_load)
