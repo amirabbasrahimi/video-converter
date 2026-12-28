@@ -2,7 +2,7 @@
 
 ## تغییرات اصلی
 
-- همگام‌سازی شماره نسخه در برنامه، بسته Python، Docker، نصب‌کننده Windows، خروجی macOS و بسته Debian روی نسخه 0.5.2.
+- همگام‌سازی شماره نسخه در برنامه، بسته Python، تنظیمات استقرار Docker Compose، نصب‌کننده Windows، خروجی macOS و بسته Debian روی نسخه 0.5.2.
 - نسخه Desktop و Web از رابط کاربری و API پردازش یکسان استفاده می‌کنند؛ محدوده برش هر ویدیو از طریق `trim_ranges` به API ارسال و در خط پردازش مشترک FFmpeg اعمال می‌شود.
 - بسته Linux از آخرین کد شاخه اصلی GitHub و پس از اصلاحات Qt WebEngine و تست Windows دوباره ساخته شده است.
 - برنامه Linux در پنجره مستقل Qt WebEngine اجرا می‌شود و API فقط روی Loopback در دسترس است؛ مرورگر خارجی باز نمی‌شود.
@@ -12,9 +12,9 @@
 
 - Ubuntu 24.04 x86_64: فایل `video-converter_0.5.2_amd64.deb`
 - Windows x64: فایل نصب `VideoConverter-Setup-0.5.2.exe` و نسخه Portable
-- macOS Apple Silicon: فایل‌های arm64 DMG و ZIP
+- macOS Apple Silicon (arm64): انتشار در نسخه 0.5.2 به تعویق افتاده است. ساخت Native و آزمون Smoke در CI موفق بوده، اما فایل‌های این معماری طبق محدوده انتشار فعلی منتشر نمی‌شوند ([شواهد CI](https://github.com/amirabbasrahimi/video-converter/actions/runs/52362360679)).
 - macOS Intel: فایل‌های x86_64 DMG و ZIP
-- Docker Web: تصویر `video-converter-web:0.5.2`
+- Docker Web: فایل `docker-compose.web.yml` در مخزن موجود است و Image در CI ساخته و آزمایش می‌شود؛ اما تصویر Docker به‌عنوان فایل مستقل در Release منتشر نمی‌شود.
 - فایل `SHA256SUMS` برای بررسی صحت دانلود
 
 ## آزمون برش ویدیو
