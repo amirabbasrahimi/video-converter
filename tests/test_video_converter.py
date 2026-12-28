@@ -27,7 +27,8 @@ class VideoConverterCoreTests(unittest.TestCase):
                 side_effect=lambda path: path.as_posix().startswith("/opt/local/bin/ffmpeg"),
             ),
         ):
-            expected = "/opt/local/bin/ffmpeg.exe" if os.name == "nt" else "/opt/local/bin/ffmpeg"
+            executable = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+            expected = str(Path("/opt/local/bin") / executable)
             self.assertEqual(find_binary("ffmpeg"), expected)
 
     def test_builds_h264_mp4_command(self):
