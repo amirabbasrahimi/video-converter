@@ -452,3 +452,22 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - macOS log analysis found PyInstaller creates a non-directory entry at QtWebEngineCore.framework/Helpers. The helper installer now safely replaces stale files/broken symlinks before creating the required Helpers directory; added regression coverage. It preserves an existing valid directory/symlink.
 - Local full suite after fixes: 42 tests passed; Ruff, version consistency, compileall, native Qt WebEngine smoke and process exit code 0 passed.
 - Next: merge the cross-platform CI fixes, rebuild and retest the final Linux DEB, move the unpublished v0.5.2 tag to the new main commit, rerun the release matrix, and publish only when Windows, Ubuntu, macOS x86_64 + arm64, Docker and checksum publication all pass.
+
+## Session: 2026-12-28 — v0.5.2 cross-platform release gate corrections
+
+### GitHub Actions failure analysis
+- Authenticated GitHub CLI access was restored on the owner's workstation. Retrieved the complete logs for failed run `52312285822` (`v0.5.2`, candidate `7ac256392cf872186d8119567793e0ba9ce31010`).
+- Windows x64 successfully built the PyInstaller application and its packaged UI parity smoke emitted `Desktop parity smoke passed`; however, the workflow's immediate `$LASTEXITCODE` check failed before the GUI process's final output was observed. Changed the workflow to launch the GUI-subsystem executable with `Start-Process -Wait -PassThru` and assert the completed process's `ExitCode`. The smoke test remains mandatory; no checks were removed.
+- macOS x86_64 successfully built the `.app` bundle and installed `QtWebEngineProcess`, but resource installation stopped because the script assumed `PySide6/Qt/resources`, which was absent in the macOS framework layout. Refactored resource discovery to validate the required Qt WebEngine files across generic Qt resources and `QtWebEngineCore.framework/Resources` layouts (including versioned framework resources), discover supported locale directory layouts, and verify copied resources/locales.
+- macOS ARM64 was cancelled when the previous matrix was cancelled; it has not yet been independently verified.
+
+### Regression coverage and local verification
+- Added packaging regression tests for framework-layout Qt WebEngine resources, incomplete resource rejection, and Windows GUI smoke process waiting.
+- Targeted packaging tests: 6 passed.
+- Full local suite: 45 tests passed.
+- Ruff on changed Python files: passed.
+- The Windows and macOS fixes still require execution on their native GitHub-hosted runners; no cross-platform success is claimed until those jobs complete.
+
+### Release status
+- Changes are isolated on `fix/v0.5.2-cross-platform-smoke-and-webengine` pending review and CI.
+- No source release tag was moved and no GitHub Release was published during this correction session.
