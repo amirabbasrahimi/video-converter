@@ -471,3 +471,11 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 ### Release status
 - Changes are isolated on `fix/v0.5.2-cross-platform-smoke-and-webengine` pending review and CI.
 - No source release tag was moved and no GitHub Release was published during this correction session.
+
+### macOS Qt WebEngine resource layout follow-up — 2026-12-28
+- Native macOS runner evidence showed that `v8_context_snapshot.bin` is not shipped by the installed PySide6 Qt wheel as a generic filename; the ARM64-specific snapshot may instead be supplied as `v8_context_snapshot.arm64.bin`. Qt's deployment documentation describes V8 snapshots as architecture-specific on macOS and optional in some Qt builds.
+- Updated resource discovery to require only the four runtime `.pak`/ICU files, search both `PySide6/Qt` and the parent PySide6 package resources, and copy any generic/architecture-specific V8 snapshot or DevTools resources when present without making them hard requirements.
+- Corrected the destination to the canonical macOS bundle resource directory `Contents/Resources`, with locale `.pak` files placed directly there, as required by Qt WebEngine's macOS deployment documentation.
+- Added regression coverage for optional architecture-specific snapshots, framework-distributed resources, and the canonical macOS destination. Local packaging tests: 7 passed; Ruff, compileall and diff check passed.
+- This follow-up is a separate post-merge fix because the first cross-platform PR was already merged. It must pass fresh CI and native macOS build/smoke tests before v0.5.2 is tagged or published.
+- Native macOS Intel runner then exposed that this Qt/PySide6 build searches the framework's Resources directory and PyInstaller paths, not the bundle's `Contents/Resources` path automatically. The application now sets the documented `QTWEBENGINE_RESOURCES_PATH` and `QTWEBENGINE_LOCALES_PATH` to the bundle resource directory before importing Qt, only for frozen macOS builds. Added tests for frozen macOS and non-frozen runtime behavior.

@@ -25,6 +25,22 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBo
 
 from . import APP_NAME, __version__
 
+
+def _configure_macos_webengine_resources() -> None:
+    """Point frozen macOS Qt WebEngine at the bundle's documented Resources directory."""
+    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+        return
+
+    app_resources = Path(sys.executable).resolve().parents[1] / "Resources"
+    if not app_resources.is_dir():
+        return
+
+    os.environ["QTWEBENGINE_RESOURCES_PATH"] = str(app_resources)
+    os.environ["QTWEBENGINE_LOCALES_PATH"] = str(app_resources)
+
+
+_configure_macos_webengine_resources()
+
 logger = logging.getLogger("videoconverter.desktop")
 
 

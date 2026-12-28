@@ -63,28 +63,33 @@ class MacOSWebEnginePackagingTests(unittest.TestCase):
                 install_webengine_helper(source_app, root / "VideoConverter.app")
 
 
-    def test_installs_resources_from_macos_webengine_framework_layout(self):
+    def test_installs_resources_into_macos_app_resources_and_allows_optional_snapshot(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             qt_root = root / "PySide6" / "Qt"
             source_resources = qt_root / "lib" / "QtWebEngineCore.framework" / "Resources"
-            source_locales = source_resources / "qtwebengine_locales"
-            source_locales.mkdir(parents=True)
-            for name in ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak", "v8_context_snapshot.bin"):
+            source_resources.mkdir(parents=True)
+            required = ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak")
+            for name in required:
                 (source_resources / name).write_bytes(name.encode())
+            source_locales = qt_root / "translations" / "qtwebengine_locales"
+            source_locales.mkdir(parents=True)
             (source_locales / "en-US.pak").write_bytes(b"locale")
+            optional_resources = root / "PySide6" / "resources"
+            optional_resources.mkdir(parents=True)
+            (optional_resources / "v8_context_snapshot.arm64.bin").write_bytes(b"arm64-snapshot")
             translations = qt_root / "translations"
-            translations.mkdir(parents=True)
             (translations / "qtwebengine_en.qm").write_bytes(b"translation")
             bundle = root / "VideoConverter.app"
             bundle.mkdir()
 
             installed = install_webengine_resources(qt_root, bundle)
 
-            self.assertEqual(installed.relative_to(bundle.resolve()).as_posix(), "Contents/Frameworks/PySide6/Qt/lib/QtWebEngineCore.framework/Resources")
-            for name in ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak", "v8_context_snapshot.bin"):
+            self.assertEqual(installed.relative_to(bundle.resolve()).as_posix(), "Contents/Resources")
+            for name in required:
                 self.assertEqual((installed / name).read_bytes(), name.encode())
-            self.assertEqual((installed / "qtwebengine_locales/en-US.pak").read_bytes(), b"locale")
+            self.assertEqual((installed / "v8_context_snapshot.arm64.bin").read_bytes(), b"arm64-snapshot")
+            self.assertEqual((installed / "en-US.pak").read_bytes(), b"locale")
             self.assertEqual((installed / "translations/qtwebengine_en.qm").read_bytes(), b"translation")
 
     def test_finds_webengine_resources_distributed_across_qt_framework(self):
@@ -98,8 +103,7 @@ class MacOSWebEnginePackagingTests(unittest.TestCase):
             helpers.mkdir(parents=True)
             for index, name in enumerate(("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak")):
                 (resources / name).write_bytes(f"resource-{index}".encode())
-            for index, name in enumerate(("qtwebengine_resources_200p.pak", "v8_context_snapshot.bin")):
-                (helpers / name).write_bytes(f"resource-{index + 3}".encode())
+            (helpers / "qtwebengine_resources_200p.pak").write_bytes(b"resource-3")
             locales = helpers / "qtwebengine_locales"
             locales.mkdir()
             (locales / "en-US.pak").write_bytes(b"locale")
@@ -108,9 +112,10 @@ class MacOSWebEnginePackagingTests(unittest.TestCase):
 
             installed = install_webengine_resources(qt_root, bundle)
 
-            for name in ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak", "v8_context_snapshot.bin"):
+            for name in ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak"):
                 self.assertTrue((installed / name).is_file(), name)
-            self.assertEqual((installed / "qtwebengine_locales/en-US.pak").read_bytes(), b"locale")
+            self.assertEqual((installed / "en-US.pak").read_bytes(), b"locale")
+            self.assertFalse((installed / "v8_context_snapshot.bin").exists())
 
     def test_rejects_incomplete_macos_webengine_resource_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
