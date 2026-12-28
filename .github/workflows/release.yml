@@ -38,8 +38,9 @@ jobs:
           QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           ruff check .
+          python scripts/check-release-version.py
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py scripts/smoke-native-desktop-trim.py scripts/check-release-version.py
       - name: Build native Qt desktop application
         run: |
           pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-data "assets/app.ico;assets" --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
@@ -110,8 +111,9 @@ jobs:
           QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           ruff check .
+          python scripts/check-release-version.py
           xvfb-run -a python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py scripts/smoke-native-desktop-trim.py scripts/check-release-version.py
       - name: Build native Qt application and Debian package
         run: |
           pyinstaller --noconfirm --clean --strip --windowed --name VideoConverter --icon assets/app.ico --paths src --add-data "assets/app.ico:assets" --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py
@@ -135,6 +137,7 @@ jobs:
           set -euo pipefail
           sudo apt-get install -y "./dist/video-converter_${APP_VERSION}_amd64.deb"
           xvfb-run -a video-converter --smoke-test
+          python scripts/smoke-native-desktop-trim.py --app /usr/bin/video-converter
           grep -q '^Terminal=false$' /usr/share/applications/video-converter.desktop
           grep -q '^Exec=video-converter$' /usr/share/applications/video-converter.desktop
           mkdir -p /tmp/vc-native-output
@@ -216,8 +219,9 @@ jobs:
           QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           ruff check .
+          python scripts/check-release-version.py
           python -m unittest discover -s tests -v
-          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py
+          python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py scripts/smoke-native-desktop-trim.py scripts/check-release-version.py
       - name: Build native macOS application bundle
         run: |
           pyinstaller --noconfirm --clean --windowed --name VideoConverter \
@@ -301,7 +305,7 @@ jobs:
           curl --fail --silent http://127.0.0.1:8765/api/logs > logs.json
       - name: Stop Docker service
         if: always()
-        run: docker compose -f docker-compose.web.yml down --volumes
+        run: docker compose -f docker-compose.web.yml down
 
   publish:
     name: Publish GitHub Release
@@ -333,7 +337,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: VideoConverter ${{ github.ref_name }}
-          body_path: docs/RELEASE_NOTES_v0.5.1.md
+          body_path: docs/RELEASE_NOTES_v0.5.2.md
           generate_release_notes: true
           append_body: true
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}

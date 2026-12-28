@@ -417,3 +417,27 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Home filesystem is back to 14 GB free; generated old bundles and superseded local Debian candidates were removed, leaving only the v0.5.1 `.deb` in `dist/` (142 MiB). Build staging was reduced to 25 MiB.
 - The first v0.5.1 tag run was cancelled after three release-gate failures were diagnosed: stale Docker page text assertion, Qt WebEngine helper not copied into the macOS app bundle, and Windows smoke-test handling of empty diagnostics callback. No GitHub Release was published from that run.
 - After PR #8 and #9 merged, the v0.5.1 tag was recreated on main commit `9223f1d8effd3acbdb27679102979bd03126fa7a`. New release workflow run: `51979098912`; Windows, Linux, macOS and Docker matrix is currently running. Publish only if every job succeeds.
+
+
+## Session: 2026-12-28 — Version synchronization and native Linux Trim validation (v0.5.2)
+
+### Version alignment
+- Bumped the canonical project version to 0.5.2 and synchronized pyproject.toml, src/videoconverter/__init__.py, Docker Compose image tag, Windows Inno Setup fallback, English/Persian README release-note links, and GitHub Release body path.
+- Added English and Persian v0.5.2 release notes.
+- Added scripts/check-release-version.py; CI and every native release matrix now verify the project/package/Docker/Windows/docs/tag version declarations agree before proceeding.
+
+### Linux DEB build and validation
+- Built dist/video-converter_0.5.2_amd64.deb from current main after PR #10 merged. Package version 0.5.2; size about 142 MiB; SHA256 19e3ebd5738456fcd6700bc9e0cab60073ab0e197f7aebcc77013bec9cee78ee.
+- Extracted the exact DEB payload and passed the native Qt WebEngine feature-parity smoke test.
+- Added scripts/smoke-native-desktop-trim.py and wired it into the Ubuntu release workflow after DEB installation. It launches the packaged native desktop application, waits for its loopback API, submits a real 2-second sample with trim range 0.2–1.8 seconds, waits for conversion, and verifies the 1.6-second MP4 duration using FFprobe.
+- Ran that same script against the extracted v0.5.2 package locally: Native desktop API trim passed: source=2.000s trim=0.200..1.800s output=1.600s.
+- Local full suite: 41 tests passed; Ruff, JavaScript syntax, compileall, Bash syntax, Docker Compose config, version consistency and git diff --check passed.
+
+### Docker parity
+- Built video-converter-web:0.5.2 explicitly with --target web, recreated the existing Compose service without removing bind mounts, and verified /api/health reports version 0.5.2.
+- Real Docker API trim test: 2-second MKV -> trim 0.2–1.8 -> 1.600-second MP4. Remove only the uniquely named smoke output and /tmp smoke files; preserve the user's input/, output/, and logs/ directories and all non-test files.
+- Corrected release workflow cleanup to use docker compose down (never down --volumes).
+
+### Publication
+- v0.5.1 tag workflows were cancelled during prior Windows/Docker packaging fixes; no stable v0.5.1 release was published.
+- Publish v0.5.2 only after PR CI passes, merge to main, tag v0.5.2, and all release matrix jobs (Windows, Ubuntu DEB with native API trim, macOS ARM64/Intel, Docker API trim) pass. Release job assembles SHA256SUMS and publishes all assets.

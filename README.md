@@ -104,7 +104,7 @@ Run the desktop GUI from source with `python run_gui.py`, or the Web edition wit
 
 - [راهنمای نصب فارسی](docs/INSTALLATION.fa.md)
 - [Installation and usage — English](docs/INSTALLATION.md)
-- [Release notes](docs/RELEASE_NOTES_v0.5.1.md)
+- [Release notes](docs/RELEASE_NOTES_v0.5.2.md)
 - [Competitive research and product roadmap](docs/COMPETITIVE_RESEARCH_2026-12-25.md)
 - [Third-party notices](docs/THIRD_PARTY_NOTICES.md)
 - [Security policy](SECURITY.md)

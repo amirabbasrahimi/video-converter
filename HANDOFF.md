@@ -309,3 +309,14 @@ The user supplied a screenshot showing one successful local conversion: MKV 214 
 - Persian README, Persian install guide, bilingual repository description, and `farsi`/`persian` GitHub topics are present.
 - New release workflow run `51979098912` is building Windows installer + portable, Ubuntu `.deb`, macOS arm64 + x86_64, and Docker conversion smoke. Do not claim or publish complete until all matrix jobs succeed and release assets/checksums are visible.
 - Local cleanup: `dist/` contains only the latest `.deb`; build staging 25 MiB; Home has about 14 GB free.
+
+
+## Release handoff — 2026-12-28 (v0.5.2)
+
+- Canonical target is v0.5.2. Version declarations are synchronized and guarded by scripts/check-release-version.py in CI/release matrix.
+- Linux package: dist/video-converter_0.5.2_amd64.deb, package Version 0.5.2, SHA256 19e3ebd5738456fcd6700bc9e0cab60073ab0e197f7aebcc77013bec9cee78ee (about 142 MiB).
+- Exact extracted package passed the Qt WebEngine desktop smoke test and scripts/smoke-native-desktop-trim.py: actual packaged app API accepted a 2-second MKV with trim 0.2–1.8 and generated a 1.600-second MP4, verified by FFprobe.
+- Added scripts/smoke-native-desktop-trim.py to Ubuntu release workflow after DEB installation; release pipeline now exercises the packaged desktop app's actual local API trim path rather than relying only on source tests or CLI conversion.
+- Local test suite: 41/41; Ruff, JS syntax, compileall, shell syntax, Compose config, release-version consistency all pass.
+- Docker image video-converter-web:0.5.2 built with --target web, Compose recreated, API health reports 0.5.2, real trim produced 1.600-second MP4. Preserve bind mounts; release workflow cleanup now uses docker compose down without --volumes.
+- Next: run final validation, create PR for version sync and trim test, merge, tag v0.5.2, monitor all Windows/Ubuntu/macOS/Docker release jobs, verify GitHub Release assets and SHA256SUMS. Do not claim release complete until publication is visible.
