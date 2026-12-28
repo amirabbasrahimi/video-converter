@@ -38,9 +38,13 @@ jobs:
           QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu --disable-dev-shm-usage
         run: |
           ruff check .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check-release-version.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m compileall -q src tests run_gui.py run_web.py scripts/collect-licenses.py scripts/prune-desktop-bundle.py scripts/ensure-macos-webengine-helper.py scripts/smoke-native-desktop-trim.py scripts/check-release-version.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build native Qt desktop application
         run: |
           pyinstaller --noconfirm --clean --windowed --name VideoConverter --icon assets/app.ico --paths src --add-data "assets/app.ico;assets" --additional-hooks-dir packaging/pyinstaller/hooks --exclude-module PySide6.QtWebEngineQuick --exclude-module PySide6.QtQuickWidgets --exclude-module PySide6.QtVirtualKeyboard --exclude-module PySide6.QtSerialPort --exclude-module PySide6.QtQuick3D --collect-all videoconverter.web --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all multipart --collect-all pydantic run_gui.py

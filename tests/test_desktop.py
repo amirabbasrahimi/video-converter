@@ -41,10 +41,9 @@ class EmbeddedDesktopIntegrationTests(unittest.TestCase):
             patch("videoconverter.desktop.QApplication"),
             patch("videoconverter.desktop.LocalWebServer", return_value=server),
             patch("videoconverter.desktop.DesktopWindow"),
-            patch("videoconverter.desktop._smoke_test"),self.assertRaises(SystemExit) as raised
+            patch("videoconverter.desktop._smoke_test"),
         ):
-            main()
-        self.assertEqual(raised.exception.code, 0)
+            self.assertEqual(main(), 0)
         server.start.assert_called_once()
         server.stop.assert_called_once()
 

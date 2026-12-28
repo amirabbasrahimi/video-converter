@@ -27,8 +27,13 @@ def install_webengine_helper(source_app: Path, app_bundle: Path) -> Path:
         / "Helpers"
         / "QtWebEngineProcess.app"
     )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists():
+    helpers_directory = destination.parent
+    if helpers_directory.is_symlink() and not helpers_directory.exists() or helpers_directory.exists() and not helpers_directory.is_dir():
+        helpers_directory.unlink()
+    helpers_directory.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink() or destination.is_file():
+        destination.unlink()
+    elif destination.exists():
         shutil.rmtree(destination)
     shutil.copytree(source_app, destination, symlinks=True)
 
