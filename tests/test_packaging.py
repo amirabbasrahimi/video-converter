@@ -4,8 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ensure-macos-webengine-helper.py"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = PROJECT_ROOT / "scripts" / "ensure-macos-webengine-helper.py"
 install_webengine_helper = runpy.run_path(str(SCRIPT))["install_webengine_helper"]
+RESOURCE_SCRIPT = PROJECT_ROOT / "scripts" / "ensure-macos-webengine-resources.py"
+install_webengine_resources = runpy.run_path(str(RESOURCE_SCRIPT))["install_webengine_resources"]
 
 
 class MacOSWebEnginePackagingTests(unittest.TestCase):
@@ -58,6 +61,74 @@ class MacOSWebEnginePackagingTests(unittest.TestCase):
             source_app.mkdir()
             with self.assertRaises(FileNotFoundError):
                 install_webengine_helper(source_app, root / "VideoConverter.app")
+
+
+    def test_installs_resources_from_macos_webengine_framework_layout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            qt_root = root / "PySide6" / "Qt"
+            source_resources = qt_root / "lib" / "QtWebEngineCore.framework" / "Resources"
+            source_locales = source_resources / "qtwebengine_locales"
+            source_locales.mkdir(parents=True)
+            for name in ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak", "v8_context_snapshot.bin"):
+                (source_resources / name).write_bytes(name.encode())
+            (source_locales / "en-US.pak").write_bytes(b"locale")
+            translations = qt_root / "translations"
+            translations.mkdir(parents=True)
+            (translations / "qtwebengine_en.qm").write_bytes(b"translation")
+            bundle = root / "VideoConverter.app"
+            bundle.mkdir()
+
+            installed = install_webengine_resources(qt_root, bundle)
+
+            self.assertEqual(installed.relative_to(bundle.resolve()).as_posix(), "Contents/Frameworks/PySide6/Qt/lib/QtWebEngineCore.framework/Resources")
+            for name in ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak", "v8_context_snapshot.bin"):
+                self.assertEqual((installed / name).read_bytes(), name.encode())
+            self.assertEqual((installed / "qtwebengine_locales/en-US.pak").read_bytes(), b"locale")
+            self.assertEqual((installed / "translations/qtwebengine_en.qm").read_bytes(), b"translation")
+
+    def test_finds_webengine_resources_distributed_across_qt_framework(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            qt_root = root / "PySide6" / "Qt"
+            framework = qt_root / "lib" / "QtWebEngineCore.framework" / "Versions" / "A"
+            resources = framework / "Resources"
+            helpers = framework / "Helpers"
+            resources.mkdir(parents=True)
+            helpers.mkdir(parents=True)
+            for index, name in enumerate(("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak")):
+                (resources / name).write_bytes(f"resource-{index}".encode())
+            for index, name in enumerate(("qtwebengine_resources_200p.pak", "v8_context_snapshot.bin")):
+                (helpers / name).write_bytes(f"resource-{index + 3}".encode())
+            locales = helpers / "qtwebengine_locales"
+            locales.mkdir()
+            (locales / "en-US.pak").write_bytes(b"locale")
+            bundle = root / "VideoConverter.app"
+            bundle.mkdir()
+
+            installed = install_webengine_resources(qt_root, bundle)
+
+            for name in ("icudtl.dat", "qtwebengine_resources.pak", "qtwebengine_resources_100p.pak", "qtwebengine_resources_200p.pak", "v8_context_snapshot.bin"):
+                self.assertTrue((installed / name).is_file(), name)
+            self.assertEqual((installed / "qtwebengine_locales/en-US.pak").read_bytes(), b"locale")
+
+    def test_rejects_incomplete_macos_webengine_resource_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            qt_root = root / "PySide6" / "Qt"
+            source_resources = qt_root / "lib" / "QtWebEngineCore.framework" / "Resources"
+            source_resources.mkdir(parents=True)
+            bundle = root / "VideoConverter.app"
+            bundle.mkdir()
+
+            with self.assertRaisesRegex(SystemExit, "resource files are missing"):
+                install_webengine_resources(qt_root, bundle)
+
+    def test_windows_packaged_smoke_waits_for_gui_process_exit(self):
+        workflow = (PROJECT_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("Start-Process -FilePath", workflow)
+        self.assertIn("-Wait -PassThru", workflow)
+        self.assertIn("$smokeProcess.ExitCode", workflow)
 
 
 if __name__ == "__main__":
