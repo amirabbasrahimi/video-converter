@@ -1,3 +1,4 @@
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,10 +24,11 @@ class VideoConverterCoreTests(unittest.TestCase):
             patch(
                 "videoconverter.core.Path.is_file",
                 autospec=True,
-                side_effect=lambda path: path.as_posix() == "/opt/local/bin/ffmpeg",
+                side_effect=lambda path: path.as_posix().startswith("/opt/local/bin/ffmpeg"),
             ),
         ):
-            self.assertEqual(find_binary("ffmpeg"), "/opt/local/bin/ffmpeg")
+            expected = "/opt/local/bin/ffmpeg.exe" if os.name == "nt" else "/opt/local/bin/ffmpeg"
+            self.assertEqual(find_binary("ffmpeg"), expected)
 
     def test_builds_h264_mp4_command(self):
         command = build_ffmpeg_command("ffmpeg", Path("input.mkv"), Path("output.mp4"), EncodeSettings())
