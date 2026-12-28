@@ -160,12 +160,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
+      matrix: ${{ fromJSON(github.ref == 'refs/tags/v0.5.2' && '{"include":[{"runner":"macos-15-intel","arch":"x86_64"}]}' || '{"include":[{"runner":"macos-15","arch":"arm64"},{"runner":"macos-15-intel","arch":"x86_64"}]}') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
