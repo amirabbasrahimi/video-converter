@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-converter"
-version = "0.5.1"
+version = "0.5.2"
 description = "A cross-platform local-first video converter with native Qt desktop and local Web interfaces powered by FFmpeg"
 readme = "README.md"
 requires-python = ">=3.10"

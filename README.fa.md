@@ -147,7 +147,8 @@ docker compose -f docker-compose.web.yml down
 - [راهنمای نصب و استفاده به زبان فارسی](docs/INSTALLATION.fa.md)
 - [Installation and usage — English](docs/INSTALLATION.md)
 - [نقشه راه و تحقیق رقبا](docs/COMPETITIVE_RESEARCH_2026-12-25.md)
-- [گزارش تغییرات نسخه](docs/RELEASE_NOTES_v0.5.1.md)
+- [گزارش تغییرات نسخه 0.5.2](docs/RELEASE_NOTES_v0.5.2.fa.md)
+- [Release notes — English](docs/RELEASE_NOTES_v0.5.2.md)
 - [سیاست امنیتی](SECURITY.md)
 - [مشارکت در توسعه](CONTRIBUTING.md)
 
