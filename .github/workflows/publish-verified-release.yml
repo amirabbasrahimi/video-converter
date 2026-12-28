@@ -1,0 +1,102 @@
+name: Publish verified VideoConverter release artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Successful release.yml workflow run containing all verified platform artifacts
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish previously verified v0.5.2 artifacts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v0.5.2
+          fetch-depth: 0
+
+      - name: Verify source workflow run and platform jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}")"
+          conclusion="$(jq -r '.conclusion' <<<"$run_json")"
+          source_sha="$(jq -r '.head_sha' <<<"$run_json")"
+          workflow_path="$(jq -r '.path' <<<"$run_json")"
+          if [[ "$conclusion" != "success" || "$workflow_path" != ".github/workflows/release.yml" ]]; then
+            echo "Source run must be a successful release.yml run; got conclusion=$conclusion path=$workflow_path" >&2
+            exit 1
+          fi
+          tag_sha="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$source_sha" "$tag_sha"; then
+            echo "Source run commit $source_sha is not an ancestor of v0.5.2 ($tag_sha)." >&2
+            exit 1
+          fi
+
+          jobs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}/jobs?per_page=100")"
+          for required_job in \
+            "Windows x64 native desktop installer and portable" \
+            "Ubuntu 24.04 native Qt desktop package" \
+            "macOS arm64 native Qt app bundle" \
+            "macOS x86_64 native Qt app bundle" \
+            "Docker Web build and conversion smoke test"; do
+            if ! jq -e --arg name "$required_job" '.jobs[] | select(.name == $name and .conclusion == "success")' <<<"$jobs_json" >/dev/null; then
+              echo "Required platform job did not succeed: $required_job" >&2
+              exit 1
+            fi
+          done
+
+          artifacts_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}/artifacts")"
+          for required_artifact in release-windows-x64 release-linux-ubuntu-24.04 release-macos-arm64 release-macos-x86_64; do
+            if ! jq -e --arg name "$required_artifact" '.artifacts[] | select(.name == $name and .expired == false)' <<<"$artifacts_json" >/dev/null; then
+              echo "Required platform artifact is missing or expired: $required_artifact" >&2
+              exit 1
+            fi
+          done
+          echo "Verified source run $SOURCE_RUN_ID at $source_sha for v0.5.2."
+
+      - name: Download artifacts from verified workflow run
+        uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.source_run_id }}
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Prepare release files and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-files
+          find release-assets -type f -exec cp {} release-files/ \;
+          cd release-files
+          test -s "video-converter_0.5.2_amd64.deb"
+          test -s "VideoConverter-Setup-0.5.2.exe"
+          test -s "VideoConverter-Portable-Windows-x64.zip"
+          test -s "VideoConverter-macOS-arm64.dmg"
+          test -s "VideoConverter-macOS-arm64.zip"
+          test -s "VideoConverter-macOS-x86_64.dmg"
+          test -s "VideoConverter-macOS-x86_64.zip"
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release v0.5.2
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.5.2
+          name: VideoConverter v0.5.2
+          body_path: docs/RELEASE_NOTES_v0.5.2.md
+          generate_release_notes: true
+          append_body: true
+          prerelease: false
+          files: release-files/*
