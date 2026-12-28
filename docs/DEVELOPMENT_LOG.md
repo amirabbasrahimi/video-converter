@@ -441,3 +441,14 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 ### Publication
 - v0.5.1 tag workflows were cancelled during prior Windows/Docker packaging fixes; no stable v0.5.1 release was published.
 - Publish v0.5.2 only after PR CI passes, merge to main, tag v0.5.2, and all release matrix jobs (Windows, Ubuntu DEB with native API trim, macOS ARM64/Intel, Docker API trim) pass. Release job assembles SHA256SUMS and publishes all assets.
+
+
+## Session: 2026-12-28 — v0.5.2 release matrix follow-up
+
+- The first v0.5.2 GitHub Release workflow completed Docker and Ubuntu DEB jobs successfully. Ubuntu job installed the generated package and passed the new native desktop API Trim smoke (2.0 s source -> 0.2–1.8 s trim -> 1.6 s MP4). Windows and macOS x86_64 failed; arm64 remained queued. The run was cancelled before publication because the matrix was not fully green. No v0.5.2 GitHub Release exists yet.
+- Windows log analysis found two release-test portability defects: the macOS-only executable mode assertion ran on Windows, and the MacPorts fallback test assumed POSIX os.name/path semantics. Both tests are now platform-independent; Windows skips POSIX mode-bit assertions and the MacPorts test patches os.name/sys.platform/PosixPath explicitly.
+- Windows PowerShell test step previously allowed failed Python/ruff exit codes to be overwritten by later successful commands. Added explicit $LASTEXITCODE guards after lint, version check, unittest and compileall.
+- Refactored desktop main() to return an explicit integer exit status; run_gui.py now raises SystemExit(main()). This makes packaged smoke-test process exit codes deterministic across Windows and POSIX. Local native Qt smoke exits 0 after parity checks and server cleanup.
+- macOS log analysis found PyInstaller creates a non-directory entry at QtWebEngineCore.framework/Helpers. The helper installer now safely replaces stale files/broken symlinks before creating the required Helpers directory; added regression coverage. It preserves an existing valid directory/symlink.
+- Local full suite after fixes: 42 tests passed; Ruff, version consistency, compileall, native Qt WebEngine smoke and process exit code 0 passed.
+- Next: merge the cross-platform CI fixes, rebuild and retest the final Linux DEB, move the unpublished v0.5.2 tag to the new main commit, rerun the release matrix, and publish only when Windows, Ubuntu, macOS x86_64 + arm64, Docker and checksum publication all pass.

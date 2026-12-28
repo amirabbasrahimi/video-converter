@@ -1,5 +1,5 @@
 import unittest
-from pathlib import Path
+from pathlib import Path, PosixPath
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -19,11 +19,13 @@ class VideoConverterCoreTests(unittest.TestCase):
     def test_finds_ffmpeg_in_macports_prefix(self):
         with (
             patch("videoconverter.core.sys.platform", "darwin"),
+            patch("videoconverter.core.os.name", "posix"),
+            patch("videoconverter.core.Path", PosixPath),
             patch("videoconverter.core.shutil.which", return_value=None),
             patch(
                 "videoconverter.core.Path.is_file",
                 autospec=True,
-                side_effect=lambda path: str(path) == "/opt/local/bin/ffmpeg",
+                side_effect=lambda path: path.as_posix() == "/opt/local/bin/ffmpeg",
             ),
         ):
             self.assertEqual(find_binary("ffmpeg"), "/opt/local/bin/ffmpeg")

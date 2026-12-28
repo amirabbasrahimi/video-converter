@@ -320,3 +320,11 @@ The user supplied a screenshot showing one successful local conversion: MKV 214 
 - Local test suite: 41/41; Ruff, JS syntax, compileall, shell syntax, Compose config, release-version consistency all pass.
 - Docker image video-converter-web:0.5.2 built with --target web, Compose recreated, API health reports 0.5.2, real trim produced 1.600-second MP4. Preserve bind mounts; release workflow cleanup now uses docker compose down without --volumes.
 - Next: run final validation, create PR for version sync and trim test, merge, tag v0.5.2, monitor all Windows/Ubuntu/macOS/Docker release jobs, verify GitHub Release assets and SHA256SUMS. Do not claim release complete until publication is visible.
+
+
+## Release matrix follow-up — 2026-12-28
+
+- First v0.5.2 tag run 52293431953: Docker and Ubuntu DEB succeeded (including the native packaged API Trim test); Windows and macOS x86_64 failed. macOS arm64 was queued. Workflow cancelled before publication; no GitHub Release v0.5.2 was published.
+- Cross-platform corrections on the current working tree: Windows test suite now handles macOS-only POSIX assumptions correctly; PowerShell checks every native command exit code; desktop main returns explicit int and run_gui.py raises SystemExit(main()); macOS helper install replaces stale non-directory Helpers entries/broken symlinks safely.
+- Local 42/42 tests pass, Ruff passes, version check passes, native desktop smoke exits 0.
+- Create PR, merge, rebuild/test Debian package, then move unpublished tag v0.5.2 to the new main commit and rerun release matrix. Publish only after Windows, Linux, macOS Intel + ARM, Docker and GitHub asset/checksum publish all succeed.

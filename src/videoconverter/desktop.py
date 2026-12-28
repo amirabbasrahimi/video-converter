@@ -301,7 +301,8 @@ def _smoke_test(app: QApplication, window: DesktopWindow, timeout_ms: int = 20_0
     app.processEvents()
 
 
-def main() -> None:
+def main() -> int:
+    """Run the native desktop shell and return a process exit code."""
     smoke_test = "--smoke-test" in sys.argv[1:]
     app = QApplication([sys.argv[0]])
     app.setApplicationName(APP_NAME)
@@ -309,6 +310,7 @@ def main() -> None:
     app.setWindowIcon(QIcon(str(resource_path("assets/app.ico"))))
 
     server = LocalWebServer()
+    exit_code = 0
     try:
         server.start()
         window = DesktopWindow(server)
@@ -317,18 +319,16 @@ def main() -> None:
         else:
             window.show()
             app.aboutToQuit.connect(server.stop)
-            sys.exit(app.exec())
+            exit_code = app.exec()
     except Exception as exc:
         logger.exception("Could not start the native desktop application")
         if not smoke_test:
             QMessageBox.critical(None, APP_NAME, str(exc))
-        raise SystemExit(1) from exc
+        exit_code = 1
     finally:
         server.stop()
-
-    if smoke_test:
-        raise SystemExit(0)
+    return int(exit_code)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
