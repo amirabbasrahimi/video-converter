@@ -2,7 +2,7 @@
 
 ## Release highlights
 
-- Synchronizes application, Python package, Docker Web image, Windows installer, macOS artifacts and Debian package at version 0.5.2.
+- Synchronizes the application, Python package, Docker Compose deployment configuration, Windows installer, macOS artifacts and Debian package at version 0.5.2.
 - Desktop and Web ship the same frontend and FastAPI conversion API; visual Trim selections are sent as per-file `trim_ranges` and applied by the shared FFmpeg pipeline.
 - Linux package is rebuilt from the current `main` source after the cross-platform Qt WebEngine and Windows smoke-test fixes.
 - Keeps the native Linux app standalone in Qt WebEngine with a loopback-only API; no external browser is launched.
@@ -13,9 +13,9 @@
 
 - Ubuntu 24.04 x86_64: `video-converter_0.5.2_amd64.deb`
 - Windows x64: installer `VideoConverter-Setup-0.5.2.exe` and portable ZIP
-- macOS Apple Silicon: arm64 DMG and ZIP
+- macOS Apple Silicon (arm64): deferred from this release; the native CI build and smoke test passed, but the release artifact is intentionally withheld from v0.5.2 ([CI evidence](https://github.com/amirabbasrahimi/video-converter/actions/runs/52362360679)).
 - macOS Intel: x86_64 DMG and ZIP
-- Docker Web image: `video-converter-web:0.5.2`
+- Docker Web: `docker-compose.web.yml` is included in the source repository; CI builds and smoke-tests the image, but no Docker image is published as a separate release asset.
 - `SHA256SUMS` for downloadable release artifacts
 
 ## Trim validation

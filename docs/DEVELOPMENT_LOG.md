@@ -479,3 +479,14 @@ Changes are local and uncommitted at the time of this log. No remote push or pub
 - Added regression coverage for optional architecture-specific snapshots, framework-distributed resources, and the canonical macOS destination. Local packaging tests: 7 passed; Ruff, compileall and diff check passed.
 - This follow-up is a separate post-merge fix because the first cross-platform PR was already merged. It must pass fresh CI and native macOS build/smoke tests before v0.5.2 is tagged or published.
 - Native macOS Intel runner then exposed that this Qt/PySide6 build searches the framework's Resources directory and PyInstaller paths, not the bundle's `Contents/Resources` path automatically. The application now sets the documented `QTWEBENGINE_RESOURCES_PATH` and `QTWEBENGINE_LOCALES_PATH` to the bundle resource directory before importing Qt, only for frozen macOS builds. Added tests for frozen macOS and non-frozen runtime behavior.
+
+### v0.5.2 release-note asset accuracy — 2026-12-28
+- Audited the release workflow against the English and Persian v0.5.2 release notes. The Docker job builds and smoke-tests the Compose image but does not publish a Docker image or registry asset.
+- Corrected both release notes to describe the included Compose deployment file and CI smoke test accurately, without claiming a downloadable/published Docker image.
+
+
+### v0.5.2 Apple Silicon release-asset deferral — 2026-12-28
+- Owner requested that the Apple Silicon ARM64 release asset not be published with v0.5.2 while the other platform deliverables proceed.
+- The prior native ARM64 build and smoke test did eventually complete successfully; GitHub Actions run 52362360679 records the successful ARM64 job. Runner queue delay was temporary and is not represented as a current technical failure.
+- Updated the release workflow to withhold the ARM64 artifact specifically for the `v0.5.2` tag, while retaining ARM64 build/smoke coverage; other workflows/tags keep the architecture artifact behavior unchanged.
+- Updated the release asset manifest checks and both English/Persian release notes so publication cannot claim or attach an ARM64 package that is not included.

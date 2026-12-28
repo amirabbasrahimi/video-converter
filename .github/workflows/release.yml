@@ -259,6 +259,7 @@ jobs:
           cp LICENSE README.md docs/THIRD_PARTY_NOTICES.md dist/VideoConverter-dmg/
           hdiutil create -volname VideoConverter -srcfolder dist/VideoConverter-dmg -ov -format UDZO "dist/VideoConverter-macOS-${{ matrix.arch }}.dmg"
       - uses: actions/upload-artifact@v6
+        if: ${{ !(github.ref == 'refs/tags/v0.5.2' && matrix.arch == 'arm64') }}
         with:
           name: release-macos-${{ matrix.arch }}
           path: |
@@ -335,8 +336,12 @@ jobs:
           test -s "video-converter_${GITHUB_REF_NAME#v}_amd64.deb"
           test -s "VideoConverter-Setup-${GITHUB_REF_NAME#v}.exe"
           test -s "VideoConverter-Portable-Windows-x64.zip"
-          test -s "VideoConverter-macOS-arm64.dmg"
           test -s "VideoConverter-macOS-x86_64.dmg"
+          test -s "VideoConverter-macOS-x86_64.zip"
+          if compgen -G 'VideoConverter-macOS-arm64.*' > /dev/null; then
+            echo "Apple Silicon assets must remain withheld from v0.5.2."
+            exit 1
+          fi
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
