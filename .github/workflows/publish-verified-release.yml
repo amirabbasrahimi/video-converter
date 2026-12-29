@@ -47,7 +47,6 @@ jobs:
           for required_job in \
             "Windows x64 native desktop installer and portable" \
             "Ubuntu 24.04 native Qt desktop package" \
-            "macOS arm64 native Qt app bundle" \
             "macOS x86_64 native Qt app bundle" \
             "Docker Web build and conversion smoke test"; do
             if ! jq -e --arg name "$required_job" '.jobs[] | select(.name == $name and .conclusion == "success")' <<<"$jobs_json" >/dev/null; then
@@ -57,7 +56,7 @@ jobs:
           done
 
           artifacts_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}/artifacts")"
-          for required_artifact in release-windows-x64 release-linux-ubuntu-24.04 release-macos-arm64 release-macos-x86_64; do
+          for required_artifact in release-windows-x64 release-linux-ubuntu-24.04 release-macos-x86_64; do
             if ! jq -e --arg name "$required_artifact" '.artifacts[] | select(.name == $name and .expired == false)' <<<"$artifacts_json" >/dev/null; then
               echo "Required platform artifact is missing or expired: $required_artifact" >&2
               exit 1
@@ -83,10 +82,12 @@ jobs:
           test -s "video-converter_0.5.2_amd64.deb"
           test -s "VideoConverter-Setup-0.5.2.exe"
           test -s "VideoConverter-Portable-Windows-x64.zip"
-          test -s "VideoConverter-macOS-arm64.dmg"
-          test -s "VideoConverter-macOS-arm64.zip"
           test -s "VideoConverter-macOS-x86_64.dmg"
           test -s "VideoConverter-macOS-x86_64.zip"
+          if compgen -G 'VideoConverter-macOS-arm64.*' > /dev/null; then
+            echo "Apple Silicon assets must remain withheld from v0.5.2."
+            exit 1
+          fi
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
 
