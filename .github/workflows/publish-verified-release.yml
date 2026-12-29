@@ -64,14 +64,29 @@ jobs:
           done
           echo "Verified source run $SOURCE_RUN_ID at $source_sha for v0.5.2."
 
-      - name: Download artifacts from verified workflow run
+      - name: Download Windows x64 artifact
         uses: actions/download-artifact@v6
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ inputs.source_run_id }}
-          pattern: release-*
-          path: release-assets
-          merge-multiple: true
+          name: release-windows-x64
+          path: release-assets/windows
+
+      - name: Download Ubuntu amd64 artifact
+        uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.source_run_id }}
+          name: release-linux-ubuntu-24.04
+          path: release-assets/linux
+
+      - name: Download macOS Intel artifact
+        uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.source_run_id }}
+          name: release-macos-x86_64
+          path: release-assets/macos-intel
 
       - name: Prepare release files and checksums
         run: |
