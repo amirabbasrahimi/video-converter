@@ -41,6 +41,14 @@ The extracted `/opt/video-converter/_internal` directory is approximately 417 Mi
 
 This means Rust/C++ could improve orchestration only if measurements show meaningful overhead in the Python job/API layer. It cannot make the selected FFmpeg encoder faster merely by changing the language that launches the FFmpeg process.
 
+## Initial FFmpeg pipeline benchmark
+
+A deterministic synthetic 1280x720, 30 fps, 12-second H.264/AAC source was generated locally (11,418,818 bytes). The existing `build_ffmpeg_command` function from `src/videoconverter/core.py` was used with H.264/libx264, CRF 23, preset `medium`, and trim range 2.0–10.0 seconds. Three sequential conversions produced the same 8.000-second output (3,106,917 bytes each). Wall times were 1.780 s, 1.831 s and 1.552 s; median 1.780 s.
+
+This validates that the existing shared command builder and FFmpeg path can perform the tested trim/encode operation on this host. It is not a Rust-vs-Python comparison, not a GUI/preview benchmark, and not a representative real-world quality benchmark. The synthetic input and output were temporary and removed after the run.
+
+Host: Intel Core i7-10750H (6 cores / 12 threads), x86_64; FFmpeg 6.1.1. FFmpeg listed `libx264`, `h264_nvenc`, `h264_qsv` and `h264_vaapi`; encoder presence alone does not establish that the corresponding GPU/driver path works. Hardware-acceleration testing remains open.
+
 ## Current limitations of this audit
 
 - Rust/Cargo are not installed on the workstation; no Rust prototype was built.
