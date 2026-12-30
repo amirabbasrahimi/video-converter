@@ -78,16 +78,16 @@
         <div class="compression-presets" role="radiogroup" aria-label="Compression goal">
           <label class="compression-preset">
             <input type="radio" name="compression-profile" value="smaller">
-            <span class="preset-copy"><strong>Smaller file</strong><small>Reduce file size; some detail may be lost.</small></span>
+            <span class="preset-copy"><strong>Smaller file</strong><small>SSIM ≥ 0.990 · Smaller output, more visible changes may occur.</small></span>
           </label>
           <label class="compression-preset is-selected recommended">
             <input type="radio" name="compression-profile" value="balanced" checked>
-            <span class="preset-copy"><strong>Balanced</strong><small>Good quality and smaller size. Recommended.</small></span>
+            <span class="preset-copy"><strong>Balanced</strong><small>SSIM ≥ 0.995 · Strong quality retention. Recommended.</small></span>
             <span class="preset-recommended">RECOMMENDED</span>
           </label>
           <label class="compression-preset">
             <input type="radio" name="compression-profile" value="quality">
-            <span class="preset-copy"><strong>Higher quality</strong><small>Keep more detail; output files are larger.</small></span>
+            <span class="preset-copy"><strong>Higher quality</strong><small>SSIM ≥ 0.997 · Prioritizes fidelity over file size.</small></span>
           </label>
         </div>
         <div id="size-estimate" class="size-estimate" aria-live="polite">Add a video to estimate the output size.</div>
@@ -109,6 +109,7 @@
               <select id="codec">
                 <option value="h264" selected>H.264 · Broad compatibility</option>
                 <option value="h265">H.265 / HEVC · Smaller files</option>
+                <option value="av1">AV1 · Efficient compression, slower</option>
                 <option value="vp9">VP9 · WebM</option>
               </select>
             </label>
@@ -124,9 +125,10 @@
               </select>
             </label>
             <label class="field">
-              <span class="field-label field-label-tip">OUTPUT MODE <span class="tooltip-trigger" tabindex="0" aria-label="Quality mode targets consistent visual quality. Target size uses two-pass encoding to aim for a chosen file size." data-tooltip="Quality mode targets consistent visual quality. Target size uses two-pass encoding to aim for a chosen file size.">?</span></span>
+              <span class="field-label field-label-tip">OUTPUT MODE <span class="tooltip-trigger" tabindex="0" aria-label="Smart quality tests five representative samples, selects a CRF and validates the complete output. It re-encodes if full-video SSIM misses your threshold. SSIM is a structural similarity metric, not a perfect perceptual guarantee. Manual quality uses CRF; target size uses two-pass encoding." data-tooltip="Smart quality tests five representative samples, selects a CRF and validates the complete output. It re-encodes if full-video SSIM misses your threshold. SSIM is a structural similarity metric, not a perfect perceptual guarantee. Manual quality uses CRF; target size uses two-pass encoding.">?</span></span>
               <select id="mode">
-                <option value="quality" selected>Automatic quality</option>
+                <option value="smart" selected>Smart quality · Analyze and optimize</option>
+                <option value="quality">Manual quality · CRF</option>
                 <option value="target">Choose a file size</option>
               </select>
             </label>

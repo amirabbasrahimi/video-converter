@@ -12,6 +12,7 @@ from videoconverter.core import (
     format_bytes,
     output_path_for,
     safe_output_stem,
+    select_pixel_format,
     target_video_bitrate,
 )
 
@@ -37,6 +38,34 @@ class VideoConverterCoreTests(unittest.TestCase):
         self.assertIn("+faststart", command)
         self.assertIn("0:a?", command)
         self.assertEqual(command[-1], "output.mp4")
+
+    def test_preserves_supported_source_pixel_formats(self):
+        self.assertEqual(select_pixel_format("yuv420p10le", "av1"), "yuv420p10le")
+        self.assertEqual(select_pixel_format("yuv422p10le", "h265"), "yuv422p10le")
+        self.assertEqual(select_pixel_format("yuv422p10le", "av1"), "yuv420p10le")
+        self.assertEqual(select_pixel_format("yuv420p12le", "h265"), "yuv420p12le")
+        self.assertEqual(select_pixel_format("yuv420p", "h264"), "yuv420p")
+        self.assertEqual(
+            select_pixel_format("yuv422p10le", "av1", {"yuv420p", "yuv420p10le"}),
+            "yuv420p10le",
+        )
+        with self.assertRaises(ValueError):
+            select_pixel_format("yuv420p10le", "av1", {"yuv420p"})
+
+    def test_builds_av1_command(self):
+        command = build_ffmpeg_command(
+            "ffmpeg", Path("input.mov"), Path("output.mp4"),
+            EncodeSettings(codec="av1", quality=40, preset="medium"),
+        )
+        self.assertIn("libsvtav1", command)
+        self.assertEqual(command[command.index("-preset") + 1], "6")
+        self.assertEqual(command[command.index("-crf") + 1], "40")
+        self.assertIn("+faststart", command)
+        ten_bit = build_ffmpeg_command(
+            "ffmpeg", Path("input.mkv"), Path("output.mp4"),
+            EncodeSettings(codec="av1", quality=40, pixel_format="yuv420p10le"),
+        )
+        self.assertEqual(ten_bit[ten_bit.index("-pix_fmt") + 1], "yuv420p10le")
 
     def test_builds_h265_command(self):
         command = build_ffmpeg_command(
@@ -140,6 +169,16 @@ class VideoConverterCoreTests(unittest.TestCase):
             estimate_output_size_range(
                 100_000_000, 100, "h264", trim_start=0, trim_end=float("nan")
             )
+
+    def test_av1_size_estimate_uses_valid_quality_range(self):
+        from videoconverter.core import estimate_output_size_range
+        low, high = estimate_output_size_range(
+            100_000_000, 100, "av1", quality=40, preset="medium"
+        )
+        self.assertGreater(low, 0)
+        self.assertLess(low, high)
+        with self.assertRaises(ValueError):
+            estimate_output_size_range(100_000_000, 100, "av1", quality=71)
 
     def test_format_bytes(self):
         self.assertEqual(format_bytes(1024), "1.0 KB")

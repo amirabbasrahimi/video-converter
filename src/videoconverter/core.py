@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,7 @@ class EncodeSettings:
     trim_start: float = 0.0
     trim_end: float | None = None
     target_video_bitrate: int | None = None
+    pixel_format: str = "yuv420p"
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,95 @@ def probe_duration(path: Path, ffprobe: str | None = None) -> float:
     if duration <= 0:
         raise ValueError("The input video has an invalid duration.")
     return duration
+
+
+def probe_video_frame_rate(path: Path, ffprobe: str | None = None) -> float:
+    """Return a usable average video frame rate for frame-index quality comparison."""
+    from fractions import Fraction
+
+    probe = ffprobe or find_binary("ffprobe")
+    result = subprocess.run(
+        [probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=avg_frame_rate,r_frame_rate", "-of", "json", str(path)],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    streams = json.loads(result.stdout).get("streams", [])
+    if not streams:
+        raise ValueError("The input does not contain a video stream.")
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        raw = streams[0].get(key)
+        try:
+            rate = float(Fraction(raw))
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+        if math.isfinite(rate) and 0.1 <= rate <= 1000:
+            return rate
+    raise ValueError("Could not determine a valid video frame rate.")
+
+
+def probe_video_pixel_format(path: Path, ffprobe: str | None = None) -> str:
+    """Return the first video stream pixel format, defaulting safely to 8-bit 4:2:0."""
+    probe = ffprobe or find_binary("ffprobe")
+    result = subprocess.run(
+        [probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=pix_fmt", "-of", "json", str(path)],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    streams = json.loads(result.stdout).get("streams", [])
+    pixel_format = streams[0].get("pix_fmt") if streams else None
+    return pixel_format if isinstance(pixel_format, str) and pixel_format else "yuv420p"
+
+
+def probe_encoder_pixel_formats(ffmpeg: str, codec: str) -> set[str]:
+    """Read the selected FFmpeg encoder's actual pixel-format capabilities."""
+    encoders = {"h264": "libx264", "h265": "libx265", "vp9": "libvpx-vp9", "av1": "libsvtav1"}
+    if codec not in encoders:
+        raise ValueError("Unsupported codec for pixel-format probing.")
+    result = subprocess.run(
+        [ffmpeg, "-hide_banner", "-h", f"encoder={encoders[codec]}"],
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    output = result.stdout + "\n" + result.stderr
+    match = re.search(r"Supported pixel formats:\s*([^\r\n]+)", output)
+    if not match:
+        raise RuntimeError(f"FFmpeg did not report supported pixel formats for {encoders[codec]}.")
+    formats = set(match.group(1).split())
+    if not formats:
+        raise RuntimeError(f"No supported pixel formats were reported for {encoders[codec]}.")
+    return formats
+
+
+def select_pixel_format(
+    source_format: str, codec: str, supported_formats: set[str] | None = None,
+) -> str:
+    """Preserve source bit depth/chroma format when the installed encoder supports it."""
+    if supported_formats is None:
+        supported_formats = {
+            "h264": {"yuv420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le"},
+            "h265": {"yuv420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le",
+                     "yuv420p12le", "yuv422p12le", "yuv444p12le"},
+            "vp9": {"yuv420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le",
+                    "yuv420p12le", "yuv422p12le", "yuv444p12le"},
+            "av1": {"yuv420p", "yuv420p10le"},
+        }.get(codec, set())
+    if not supported_formats:
+        raise ValueError("No compatible pixel formats are available for this encoder.")
+    if source_format in supported_formats:
+        return source_format
+    if "12" in source_format:
+        candidates = ("yuv420p12le", "yuv422p12le", "yuv444p12le",
+                     "yuv420p10le", "yuv422p10le", "yuv444p10le")
+    elif "10" in source_format:
+        candidates = ("yuv420p10le", "yuv422p10le", "yuv444p10le")
+    else:
+        candidates = ("yuv420p", "yuv422p", "yuv444p")
+    for candidate in candidates:
+        if candidate in supported_formats:
+            return candidate
+    raise ValueError(
+        f"Encoder {codec} cannot preserve the source pixel format {source_format} "
+        "at a compatible bit depth."
+    )
 
 
 def safe_output_stem(name: str, fallback: str) -> str:
@@ -144,14 +235,14 @@ def estimate_output_size_range(
     duration = source_duration - trim_start if trim_end is None else trim_end - trim_start
     if trim_start < 0 or duration <= 0 or duration > source_duration:
         raise ValueError("Invalid trim range.")
-    ratios = {"h264": (0.45, 0.95), "h265": (0.30, 0.80), "vp9": (0.30, 0.85)}
-    reference_quality = {"h264": 23, "h265": 28, "vp9": 32}
+    ratios = {"h264": (0.45, 0.95), "h265": (0.30, 0.80), "vp9": (0.30, 0.85), "av1": (0.22, 0.72)}
+    reference_quality = {"h264": 23, "h265": 28, "vp9": 32, "av1": 35}
     if codec not in ratios:
         raise ValueError("Unsupported video codec.")
     if preset not in {"ultrafast", "veryfast", "fast", "medium", "slow", "slower"}:
         raise ValueError("Unsupported encoder preset.")
     selected_quality = reference_quality[codec] if quality is None else quality
-    maximum = 63 if codec == "vp9" else 51
+    maximum = 70 if codec == "av1" else 63 if codec == "vp9" else 51
     if not 0 <= selected_quality <= maximum:
         raise ValueError("Quality value is outside the supported range for this codec.")
     preset_factor = {
@@ -173,10 +264,11 @@ def estimate_output_size_range(
 def build_ffmpeg_command(
     ffmpeg: str, source: Path, destination: Path, settings: EncodeSettings,
 ) -> list[str]:
-    codecs = {"h264": "libx264", "h265": "libx265", "vp9": "libvpx-vp9"}
+    codecs = {"h264": "libx264", "h265": "libx265", "vp9": "libvpx-vp9", "av1": "libsvtav1"}
     if settings.codec not in codecs:
         raise ValueError("Unsupported video codec.")
-    if not 0 <= settings.quality <= (63 if settings.codec == "vp9" else 51):
+    minimum_quality = 1 if settings.codec == "av1" else 0
+    if not minimum_quality <= settings.quality <= (70 if settings.codec == "av1" else 63 if settings.codec == "vp9" else 51):
         raise ValueError("Quality value is outside the supported range for this codec.")
     if settings.preset not in {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"}:
         raise ValueError("Unsupported encoder preset.")
@@ -184,10 +276,14 @@ def build_ffmpeg_command(
         raise ValueError("Unsupported output container.")
     if settings.container == "webm" and settings.codec != "vp9":
         raise ValueError("WebM output requires the VP9 codec.")
+    if settings.codec == "av1" and settings.container not in {"mp4", "mkv"}:
+        raise ValueError("AV1 output is supported in MP4 and MKV containers.")
     if settings.codec == "vp9" and settings.container != "webm":
         raise ValueError("VP9 output requires the WebM container.")
     if settings.trim_start < 0 or (settings.trim_end is not None and settings.trim_end <= settings.trim_start):
         raise ValueError("Trim end must be greater than trim start.")
+    if settings.codec == "av1" and settings.target_video_bitrate is not None:
+        raise ValueError("AV1 target-bitrate mode is not supported by this encoder adapter yet.")
     if settings.target_video_bitrate is not None and settings.target_video_bitrate < 80_000:
         raise ValueError("Target video bitrate is too low.")
     audio_codec = "libopus" if settings.container == "webm" else "libmp3lame" if settings.container == "avi" else "aac"
@@ -199,13 +295,18 @@ def build_ffmpeg_command(
         command.extend(["-t", f"{settings.trim_end - settings.trim_start:.3f}"])
     command.extend(["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
                     "-c:v", codecs[settings.codec]])
-    if settings.codec == "vp9":
+    if settings.codec == "av1":
+        av1_preset = {"ultrafast": "10", "superfast": "9", "veryfast": "9", "faster": "8", "fast": "8", "medium": "6", "slow": "5", "slower": "4", "veryslow": "3"}[settings.preset]
+        command.extend(["-preset", av1_preset, "-crf", str(settings.quality)])
+    elif settings.codec == "vp9":
         speed = {"ultrafast": "8", "veryfast": "6", "fast": "5", "medium": "4",
                  "slow": "2", "slower": "1"}.get(settings.preset, "4")
         command.extend(["-deadline", "good", "-cpu-used", speed])
     else:
         command.extend(["-preset", settings.preset])
-    if settings.target_video_bitrate is None and settings.codec == "vp9":
+    if settings.target_video_bitrate is None and settings.codec == "av1":
+        pass  # SVT-AV1 uses CRF without a separate zero-bitrate flag.
+    elif settings.target_video_bitrate is None and settings.codec == "vp9":
         command.extend(["-b:v", "0", "-crf", str(settings.quality)])
     elif settings.target_video_bitrate is None:
         command.extend(["-crf", str(settings.quality)])
@@ -213,8 +314,7 @@ def build_ffmpeg_command(
         command.extend(["-b:v", str(settings.target_video_bitrate),
                         "-maxrate", str(int(settings.target_video_bitrate * 1.15)),
                         "-bufsize", str(settings.target_video_bitrate * 2)])
-    if settings.codec != "vp9":
-        command.extend(["-pix_fmt", "yuv420p"])
+    command.extend(["-pix_fmt", settings.pixel_format])
     command.extend(["-c:a", audio_codec, "-b:a", settings.audio_bitrate])
     if settings.container in {"mp4", "mov"}:
         command.extend(["-movflags", "+faststart"])
@@ -247,8 +347,7 @@ def build_two_pass_commands(
         common.extend(["-deadline", "good", "-cpu-used", speed])
     else:
         common.extend(["-preset", settings.preset])
-    if settings.codec != "vp9":
-        common.extend(["-pix_fmt", "yuv420p"])
+    common.extend(["-pix_fmt", settings.pixel_format])
     first = common + ["-an", "-pass", "1", "-f", "null", os.devnull]
     second = build_ffmpeg_command(ffmpeg, source, destination, settings)
     progress_index = second.index("-progress")
