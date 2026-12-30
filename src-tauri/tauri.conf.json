@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "VideoConverter",
+  "version": "0.5.2",
+  "identifier": "ir.amirabbasrahimi.video-converter.tauri-poc",
+  "build": {
+    "frontendDist": "../src/videoconverter/web/static"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:*; script-src 'self' 'unsafe-inline' http://127.0.0.1:*; style-src 'self' 'unsafe-inline' http://127.0.0.1:*; img-src 'self' data: blob: http://127.0.0.1:*; media-src 'self' blob: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb"
+    ],
+    "category": "Video",
+    "shortDescription": "Local-first video converter and compressor",
+    "longDescription": "VideoConverter desktop shell proof of concept using the shared local FastAPI backend and FFmpeg processing pipeline.",
+    "resources": {
+      "binaries/video-converter-backend": "video-converter-backend"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "ffmpeg",
+          "xdg-utils"
+        ]
+      }
+    }
+  }
+}

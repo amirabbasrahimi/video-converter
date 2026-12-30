@@ -32,3 +32,9 @@ logs/
 *.egg-info/
 
 .venv-desktop/
+
+# Tauri proof-of-concept build output
+node_modules/
+src-tauri/target/
+src-tauri/binaries/video-converter-backend
+src-tauri/binaries/video-converter-backend.exe

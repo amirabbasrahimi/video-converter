@@ -1,0 +1,80 @@
+name: Tauri Desktop Shell POC (Linux)
+
+on:
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'src/videoconverter/**'
+      - 'run_web.py'
+      - '.github/workflows/tauri-poc-linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Tauri Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf \
+            libwebkit2gtk-4.1-dev libgtk-3-dev fakeroot
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install Python backend build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[web]' pyinstaller
+      - name: Build standalone Python API sidecar
+        run: |
+          pyinstaller --noconfirm --clean --onefile \
+            --name video-converter-backend --paths src \
+            --collect-all videoconverter.web \
+            --collect-all fastapi --collect-all starlette \
+            --collect-all uvicorn --collect-all multipart \
+            --collect-all pydantic run_web.py
+          mkdir -p src-tauri/binaries
+          install -m 755 dist/video-converter-backend src-tauri/binaries/video-converter-backend
+      - name: Smoke-test packaged Python backend
+        run: |
+          ./dist/video-converter-backend --host 127.0.0.1 --port 18765 --no-browser > /tmp/video-converter-backend.log 2>&1 &
+          BACKEND_PID=$!
+          trap 'kill "$BACKEND_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 50); do
+            if curl --fail --silent http://127.0.0.1:18765/api/health; then
+              exit 0
+            fi
+            sleep 0.2
+          done
+          cat /tmp/video-converter-backend.log
+          exit 1
+      - name: Install Tauri CLI
+        run: npm install
+      - name: Build Linux DEB proof of concept
+        run: npx tauri build --bundles deb
+      - name: Record package footprint
+        run: |
+          DEB=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -print -quit)
+          test -n "$DEB"
+          stat -c 'deb_bytes=%s' "$DEB"
+          dpkg-deb -f "$DEB" Package Version Installed-Size Depends
+          dpkg-deb --contents "$DEB" > src-tauri/target/release/bundle/deb/package-contents.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-converter-tauri-poc-linux-amd64
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 14
