@@ -1,0 +1,12 @@
+[package]
+name = "video-converter-tauri-poc"
+version = "0.5.2"
+description = "VideoConverter Tauri desktop-shell proof of concept"
+authors = ["Amir Abbas Rahimi"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2" }
+
+[dependencies]
+tauri = { version = "2" }
