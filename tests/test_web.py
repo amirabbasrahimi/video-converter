@@ -192,6 +192,53 @@ class LocalWebTests(unittest.TestCase):
         duration = float(json.loads(probe.stdout)["format"]["duration"])
         self.assertAlmostEqual(duration, 1.0, delta=0.2)
 
+    def test_smart_quality_reencodes_when_full_video_misses_threshold(self):
+        source = self.root / "smart-source.mkv"
+        output = self.root / "smart-output"
+        output.mkdir()
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
+                "-t", "6", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0",
+                str(source),
+            ],
+            check=True,
+        )
+        with source.open("rb") as stream, patch(
+            "videoconverter.web.app.measure_output_ssim", side_effect=[0.9939, 0.9972],
+        ) as measure:
+            response = self.client.post(
+                "/api/jobs",
+                data={
+                    "output_dir": str(output),
+                    "output_names": '["smart-quality-test"]',
+                    "codec": "h264",
+                    "quality": "23",
+                    "preset": "ultrafast",
+                    "mode": "smart",
+                    "quality_threshold": "0.995",
+                },
+                files={"files": ("smart-source.mkv", stream, "video/x-matroska")},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            job_id = response.json()["id"]
+            result = None
+            for _ in range(600):
+                result = self.client.get(f"/api/jobs/{job_id}").json()
+                if result["status"] in {"completed", "completed_with_errors", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["status"], "completed", result)
+        item = result["files"][0]
+        self.assertEqual(item["quality_validation_attempts"], 2)
+        self.assertEqual(item["quality_full_score"], 0.9972)
+        self.assertLess(item["optimized_quality"], 51)
+        self.assertEqual(measure.call_count, 2)
+        self.assertTrue((output / "smart-quality-test.mp4").is_file())
+
     def test_upload_and_real_ffmpeg_conversion(self):
         source = self.root / "sample.mkv"
         output = self.root / "output"

@@ -35,8 +35,13 @@ from ..core import (
     find_binary,
     output_path_for,
     probe_duration,
+    probe_encoder_pixel_formats,
+    probe_video_frame_rate,
+    probe_video_pixel_format,
+    select_pixel_format,
     target_video_bitrate,
 )
+from ..quality import analyze_quality, measure_output_ssim
 
 
 def _user_data_directory(kind: str) -> Path:
@@ -299,12 +304,31 @@ async def health():
             available[executable + "_available"] = True
         except RuntimeError:
             available[executable + "_available"] = False
+    encoder_support = {
+        "h264_available": False, "h265_available": False,
+        "vp9_available": False, "av1_available": False,
+    }
+    if available.get("ffmpeg_available"):
+        try:
+            encoders = await asyncio.to_thread(
+                subprocess.run,
+                [find_binary("ffmpeg"), "-hide_banner", "-encoders"],
+                capture_output=True, text=True, timeout=15, check=True,
+            )
+            encoders = encoders.stdout
+            encoder_support["h264_available"] = "libx264" in encoders
+            encoder_support["av1_available"] = "libsvtav1" in encoders
+            encoder_support["h265_available"] = "libx265" in encoders
+            encoder_support["vp9_available"] = "libvpx-vp9" in encoders
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("Could not detect optional FFmpeg encoder capabilities.")
     return {
         "status": "ok",
         "version": __version__,
         "local_only": True,
         "containerized": containerized,
         **available,
+        **encoder_support,
     }
 
 
@@ -564,6 +588,7 @@ async def create_job(
     trim_ranges: Annotated[str | None, Form()] = None,
     mode: Annotated[str, Form()] = "quality",
     target_size_mb: Annotated[float | None, Form()] = None,
+    quality_threshold: Annotated[float, Form()] = 0.995,
 ):
     if not files:
         raise HTTPException(400, "Add at least one video.")
@@ -575,8 +600,12 @@ async def create_job(
             codec=codec, quality=quality, preset=preset, container=container,
             trim_start=trim_start, trim_end=trim_end,
         )
-        if mode not in {"quality", "target"}:
-            raise ValueError("Choose quality or target-size mode.")
+        if mode not in {"smart", "quality", "target"}:
+            raise ValueError("Choose smart quality, manual quality or target-size mode.")
+        if not math.isfinite(quality_threshold) or not 0.95 <= quality_threshold <= 0.999:
+            raise ValueError("Quality threshold must be between 0.950 and 0.999 SSIM.")
+        if mode == "target" and codec == "av1":
+            raise ValueError("AV1 is currently available in smart and manual quality modes, not target-size mode.")
         if mode == "target" and (target_size_mb is None or target_size_mb <= 0):
             raise ValueError("Enter a positive target output size in MB.")
         build_ffmpeg_command("ffmpeg", Path("input.mp4"), Path("output." + container), settings)
@@ -682,6 +711,7 @@ async def create_job(
         "output_dir": str(destination),
         "cancel_requested": False,
         "mode": mode,
+        "quality_threshold": quality_threshold,
         "target_size_mb": target_size_mb,
         "started_at": None,
         "elapsed_seconds": 0,
@@ -695,12 +725,71 @@ async def create_job(
     return public_job(JOBS[job_id])
 
 
+async def _run_ffmpeg_command(
+    job_id: str, command: list[str], job: dict, item: dict,
+    duration: float, file_index: int, pass_index: int, pass_count: int,
+) -> None:
+    """Execute one FFmpeg pass while preserving cancellation and progress reporting."""
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    PROCESSES[job_id] = process
+    logger.info("Job %s FFmpeg pass %d/%d started", job_id, pass_index + 1, pass_count)
+    messages: list[str] = []
+    assert process.stdout is not None
+    while line := await process.stdout.readline():
+        if job["cancel_requested"] and process.returncode is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+        decoded = line.decode("utf-8", errors="replace").strip()
+        if "=" not in decoded:
+            if decoded:
+                messages = (messages + [decoded])[-8:]
+            continue
+        key, value = decoded.split("=", 1)
+        if key == "out_time_us":
+            try:
+                seconds = int(value) / 1_000_000
+                fraction = min(1.0, seconds / duration)
+                item["progress"] = round(((pass_index + fraction) / pass_count) * 100)
+                job["progress"] = round(
+                    (file_index * 100 + item["progress"]) / len(job["files"])
+                )
+            except (ValueError, ZeroDivisionError):
+                pass
+        elif key == "fps":
+            item["fps"] = value
+        elif key == "speed":
+            item["speed"] = value
+    return_code = await process.wait()
+    PROCESSES.pop(job_id, None)
+    if job["cancel_requested"]:
+        item["status"] = "cancelled"
+        return
+    if return_code:
+        detail = "\n".join(messages[-8:])
+        logger.error(
+            "Job %s FFmpeg pass %d failed exit_code=%d output_tail=%s",
+            job_id, pass_index + 1, return_code, detail,
+        )
+        raise RuntimeError(
+            f"FFmpeg pass {pass_index + 1} exited with code {return_code}. {detail}".strip()
+        )
+
+
 async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
     job = JOBS[job_id]
     reserved: set[Path] = set()
     try:
         ffmpeg = find_binary("ffmpeg")
         ffprobe = find_binary("ffprobe")
+        encoder_pixel_formats = await asyncio.to_thread(
+            probe_encoder_pixel_formats, ffmpeg, settings.codec,
+        )
         job["status"] = "converting"
         job["started_at"] = time.monotonic()
         logger.info("Job %s started with %d file(s)", job_id, len(job["files"]))
@@ -712,10 +801,17 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
             temporary: Path | None = None
             try:
                 source_duration = await asyncio.to_thread(probe_duration, source, ffprobe)
+                source_pixel_format, frame_rate = await asyncio.gather(
+                    asyncio.to_thread(probe_video_pixel_format, source, ffprobe),
+                    asyncio.to_thread(probe_video_frame_rate, source, ffprobe),
+                )
                 file_settings = replace(
                     settings,
                     trim_start=float(item.get("trim_start", settings.trim_start)),
                     trim_end=item.get("trim_end", settings.trim_end),
+                    pixel_format=select_pixel_format(
+                        source_pixel_format, settings.codec, encoder_pixel_formats,
+                    ),
                 )
                 trim_end = file_settings.trim_end if file_settings.trim_end is not None else source_duration
                 if trim_end > source_duration and trim_end - source_duration <= 0.15:
@@ -734,6 +830,54 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
                 item["estimated_size_min"] = low
                 item["estimated_size_max"] = high
                 job_settings = file_settings
+                if job["mode"] == "smart":
+                    item["status"] = "analyzing"
+                    item["progress"] = 0
+                    job["message"] = f"Analyzing quality samples {index + 1}/{len(job['files'])}: {item['input_name']}"
+                    analysis_steps = [0]
+
+                    def report_analysis_progress(
+                        candidate: int, total: int, sample_index: int, sample_count: int,
+                        progress_item=item, progress_index=index, progress_steps=analysis_steps,
+                        progress_job=job,
+                    ) -> None:
+                        progress_steps[0] += 1
+                        progress_item["analysis_progress"] = min(
+                            99, round(progress_steps[0] / (total * sample_count) * 100),
+                        )
+                        progress_item["progress"] = progress_item["analysis_progress"]
+                        progress_item["analysis_candidate_crf"] = candidate
+                        progress_job["progress"] = round(
+                            (progress_index * 100 + progress_item["analysis_progress"])
+                            / len(progress_job["files"])
+                        )
+
+                    analysis = await asyncio.to_thread(
+                        analyze_quality,
+                        ffmpeg,
+                        source,
+                        duration,
+                        file_settings,
+                        Path(job["work_dir"]),
+                        threshold=job["quality_threshold"],
+                        frame_rate=frame_rate,
+                        cancel_requested=lambda: bool(job["cancel_requested"]),
+                        progress=report_analysis_progress,
+                    )
+                    if job["cancel_requested"]:
+                        item["status"] = "cancelled"
+                        continue
+                    job_settings = replace(file_settings, quality=analysis.selected_crf)
+                    item["optimized_quality"] = analysis.selected_crf
+                    item["quality_score"] = round(analysis.minimum_sample_ssim, 5)
+                    item["quality_threshold"] = analysis.threshold
+                    item["quality_sample_scores"] = [round(score, 5) for score in analysis.sample_ssim]
+                    item["quality_candidates_tested"] = analysis.candidates_tested
+                    logger.info(
+                        "Job %s smart quality selected codec=%s crf=%d min_ssim=%.5f threshold=%.5f candidates=%d",
+                        job_id, file_settings.codec, analysis.selected_crf,
+                        analysis.minimum_sample_ssim, analysis.threshold, analysis.candidates_tested,
+                    )
                 logger.info(
                     "Job %s file %d/%d prepared duration=%.3fs trim=%.3f..%.3f codec=%s container=%s",
                     job_id, index + 1, len(job["files"]), duration,
@@ -749,70 +893,69 @@ async def run_job(job_id: str, output_dir: Path, settings: EncodeSettings):
                 reserved.add(destination.resolve())
                 temporary = destination.with_name(f".{destination.stem}.{job_id[:8]}.partial.{settings.container}")
                 item["status"] = "converting"
+                item["progress"] = 0
                 item["output_name_final"] = destination.name
                 item["started_at"] = time.monotonic()
                 item["elapsed_seconds"] = 0
                 job["message"] = f"Converting {index + 1}/{len(job['files'])}: {destination.name}"
-                if job["mode"] == "target":
-                    commands = build_two_pass_commands(
-                        ffmpeg, source, temporary, job_settings, Path(job["work_dir"]) / f"pass-{index}",
-                    )
-                else:
-                    commands = (build_ffmpeg_command(ffmpeg, source, temporary, job_settings),)
                 before = source.stat().st_size
-                messages: list[str] = []
-                for pass_index, command in enumerate(commands):
-                    process = await asyncio.create_subprocess_exec(
-                        *command,
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.STDOUT,
-                    )
-                    PROCESSES[job_id] = process
-                    logger.info(
-                        "Job %s FFmpeg pass %d/%d started",
-                        job_id, pass_index + 1, len(commands),
-                    )
-                    assert process.stdout is not None
-                    while line := await process.stdout.readline():
-                        if job["cancel_requested"] and process.returncode is None:
-                            try:
-                                process.terminate()
-                            except ProcessLookupError:
-                                pass
-                        decoded = line.decode("utf-8", errors="replace").strip()
-                        if "=" not in decoded:
-                            if decoded:
-                                messages = (messages + [decoded])[-8:]
-                            continue
-                        key, value = decoded.split("=", 1)
-                        if key == "out_time_us":
-                            try:
-                                seconds = int(value) / 1_000_000
-                                fraction = min(1.0, seconds / duration)
-                                item["progress"] = round(((pass_index + fraction) / len(commands)) * 100)
-                                job["progress"] = round(
-                                    (index * 100 + item["progress"]) / len(job["files"])
-                                )
-                            except (ValueError, ZeroDivisionError):
-                                pass
-                        elif key == "fps":
-                            item["fps"] = value
-                        elif key == "speed":
-                            item["speed"] = value
-                    return_code = await process.wait()
-                    PROCESSES.pop(job_id, None)
-                    if job["cancel_requested"]:
-                        item["status"] = "cancelled"
+                while True:
+                    if job["mode"] == "target":
+                        commands = build_two_pass_commands(
+                            ffmpeg, source, temporary, job_settings,
+                            Path(job["work_dir"]) / f"pass-{index}",
+                        )
+                    else:
+                        commands = (build_ffmpeg_command(ffmpeg, source, temporary, job_settings),)
+                    for pass_index, command in enumerate(commands):
+                        await _run_ffmpeg_command(
+                            job_id, command, job, item, duration,
+                            index, pass_index, len(commands),
+                        )
+                        if job["cancel_requested"]:
+                            break
+                    if job["cancel_requested"] or job["mode"] != "smart":
                         break
-                    if return_code:
-                        detail = "\n".join(messages[-8:])
-                        logger.error(
-                            "Job %s FFmpeg pass %d failed exit_code=%d output_tail=%s",
-                            job_id, pass_index + 1, return_code, detail,
+                    if not temporary.is_file() or temporary.stat().st_size == 0:
+                        raise RuntimeError("FFmpeg did not produce a valid output file for quality validation.")
+                    item["status"] = "validating"
+                    item["progress"] = 95
+                    job["progress"] = round((index * 100 + 95) / len(job["files"]))
+                    job["message"] = f"Validating full-video quality {index + 1}/{len(job['files'])}: {item['input_name']}"
+                    full_score = await asyncio.to_thread(
+                        measure_output_ssim,
+                        ffmpeg, source, temporary, file_settings.trim_start, duration, frame_rate,
+                        cancel_requested=lambda: bool(job["cancel_requested"]),
+                    )
+                    item["quality_full_score"] = round(full_score, 5)
+                    item["quality_validation_attempts"] = item.get("quality_validation_attempts", 0) + 1
+                    logger.info(
+                        "Job %s full-output quality validation attempt=%d crf=%d ssim=%.5f threshold=%.5f",
+                        job_id, item["quality_validation_attempts"], job_settings.quality,
+                        full_score, job["quality_threshold"],
+                    )
+                    if full_score >= job["quality_threshold"]:
+                        break
+                    minimum_crf = {"h264": 8, "h265": 8, "vp9": 8, "av1": 8}[job_settings.codec]
+                    if item["quality_validation_attempts"] >= 4 or job_settings.quality <= minimum_crf:
+                        item["quality_warning"] = (
+                            f"Full-video SSIM {full_score:.4f} is below the requested "
+                            f"{job['quality_threshold']:.4f}. The safest tested output was kept; "
+                            "inspect it before using it."
                         )
-                        raise RuntimeError(
-                            f"FFmpeg pass {pass_index + 1} exited with code {return_code}. {detail}".strip()
-                        )
+                        break
+                    job_settings = replace(
+                        job_settings, quality=max(minimum_crf, job_settings.quality - 4),
+                    )
+                    item["optimized_quality"] = job_settings.quality
+                    item["status"] = "converting"
+                    item["progress"] = 0
+                    job["progress"] = round(index * 100 / len(job["files"]))
+                    temporary.unlink(missing_ok=True)
+                    job["message"] = (
+                        f"Improving quality and re-encoding {index + 1}/{len(job['files'])}: "
+                        f"{item['input_name']}"
+                    )
                 if job["cancel_requested"]:
                     if temporary.exists():
                         temporary.unlink()

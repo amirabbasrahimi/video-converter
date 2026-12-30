@@ -59,7 +59,7 @@ function estimateFileSize(item) {
   const codec = $("codec").value;
   const quality = Number($("quality").value);
   const preset = $("preset").value;
-  const base = { h264: [0.45, 0.95, 23], h265: [0.30, 0.80, 28], vp9: [0.30, 0.85, 32] }[codec];
+  const base = { h264: [0.45, 0.95, 23], h265: [0.30, 0.80, 28], vp9: [0.30, 0.85, 32], av1: [0.22, 0.72, 35] }[codec];
   if (!base) return null;
   let durationRatio = 1;
   if (item.sourceDuration && item.trimEnd !== null) {
@@ -123,7 +123,9 @@ function setBusy(busy) {
 function updateQualityLabel() {
   const value = Number($("quality").value);
   const codec = $("codec").value;
-  const label = codec === "vp9"
+  const label = codec === "av1"
+    ? value <= 32 ? "Higher quality" : value <= 42 ? "Balanced" : "Smaller files"
+    : codec === "vp9"
     ? value <= 27 ? "Higher quality" : value <= 35 ? "Balanced" : "Smaller files"
     : codec === "h265"
       ? value <= 23 ? "Higher quality" : value <= 31 ? "Balanced" : "Smaller files"
@@ -135,6 +137,7 @@ function qualityForProfile(codec, profile) {
     h264: { smaller: 28, balanced: 23, quality: 19 },
     h265: { smaller: 34, balanced: 28, quality: 22 },
     vp9: { smaller: 40, balanced: 32, quality: 26 },
+    av1: { smaller: 45, balanced: 40, quality: 35 },
   };
   return values[codec][profile];
 }
@@ -443,12 +446,15 @@ function renderProgress(job) {
     const details = [];
     if (item.estimated_size_min && item.estimated_size_max) details.push("Approx. estimate " + formatBytes(item.estimated_size_min) + "–" + formatBytes(item.estimated_size_max));
     if (item.output_size) details.push("Output " + formatBytes(item.output_size));
+    if (item.optimized_quality != null) details.push("Optimized CRF " + item.optimized_quality);
+    if (item.quality_score != null) details.push("Sample SSIM " + item.quality_score + " / " + item.quality_threshold);
+    if (item.quality_full_score != null) details.push("Full-video SSIM " + item.quality_full_score);
     if (item.target_size_deviation_percent != null) details.push("Target deviation " + item.target_size_deviation_percent + "%");
     if (item.fps) details.push(item.fps + " fps");
     if (item.speed) details.push(item.speed);
     if (item.elapsed_seconds) details.push("Elapsed " + Math.round(item.elapsed_seconds) + "s");
     if (details.length) { const meta = document.createElement("div"); meta.className = "file-subtitle"; meta.textContent = details.join(" · "); row.append(meta); }
-    if (item.target_warning) { const warning = document.createElement("div"); warning.className = "file-subtitle"; warning.textContent = item.target_warning; row.append(warning); }
+    if (item.target_warning || item.quality_warning) { const warning = document.createElement("div"); warning.className = "file-subtitle"; warning.textContent = item.target_warning || item.quality_warning; row.append(warning); }
     if (item.error) { const error = document.createElement("div"); error.className = "file-subtitle"; error.textContent = item.error; row.append(error); }
     list.append(row);
   });
@@ -456,6 +462,8 @@ function renderProgress(job) {
     if (state.files[index]) {
       state.files[index].status = item.status === "completed" ? "Completed"
         : item.status === "failed" ? "Failed" : item.status === "cancelled" ? "Cancelled"
+        : item.status === "analyzing" ? "Analyzing quality"
+        : item.status === "validating" ? "Validating quality"
         : item.status === "converting" ? "Converting" : "Queued";
     }
   });
@@ -502,6 +510,7 @@ function startUpload() {
   form.append("quality", $("quality").value);
   form.append("preset", $("preset").value);
   form.append("mode", $("mode").value);
+  form.append("quality_threshold", ({ smaller: 0.99, balanced: 0.995, quality: 0.997 })[state.compressionProfile] || 0.985);
   form.append("trim_ranges", JSON.stringify(state.files.map((item) => ({
     start: item.trimStart || 0,
     end: item.trimEnd,
@@ -659,9 +668,12 @@ function initEvents() {
   $("codec").addEventListener("change", () => {
     const codec = $("codec").value;
     if (codec === "vp9") $("container").value = "webm";
+    else if (codec === "av1" && !["mp4", "mkv"].includes($("container").value)) $("container").value = "mp4";
     else if ($("container").value === "webm") $("container").value = "mp4";
-    $("quality").max = codec === "h264" ? "30" : codec === "h265" ? "51" : "63";
-    $("quality").min = codec === "vp9" ? "0" : "18";
+    if (codec === "av1" && $("mode").value === "target") $("mode").value = "smart";
+    $("mode").dispatchEvent(new Event("change"));
+    $("quality").max = codec === "av1" ? "70" : codec === "h264" || codec === "h265" ? "51" : "63";
+    $("quality").min = codec === "av1" ? "1" : codec === "vp9" ? "0" : "18";
     if (state.compressionProfile === "custom") {
       const min = Number($("quality").min);
       const max = Number($("quality").max);
@@ -673,9 +685,11 @@ function initEvents() {
     }
   });
   $("mode").addEventListener("change", () => {
+    if ($("codec").value === "av1" && $("mode").value === "target") $("mode").value = "smart";
     const target = $("mode").value === "target";
+    const manual = $("mode").value === "quality";
     $("target-size-field").classList.toggle("hidden", !target);
-    $("quality-field").classList.toggle("hidden", target);
+    $("quality-field").classList.toggle("hidden", !manual);
   });
   $("refresh-logs").addEventListener("click", refreshLogs);
   document.querySelector(".logs-panel").addEventListener("toggle", (event) => {
@@ -738,6 +752,27 @@ async function initialize() {
     $("version").textContent = "v" + health.version;
     state.containerized = Boolean(health.containerized);
     state.ffmpegAvailable = Boolean(health.ffmpeg_available && health.ffprobe_available);
+    const codecAvailability = {
+      h264: Boolean(health.h264_available),
+      h265: health.h265_available !== false,
+      av1: Boolean(health.av1_available),
+      vp9: Boolean(health.vp9_available),
+    };
+    Object.entries(codecAvailability).forEach(([codec, available]) => {
+      const option = $("codec").querySelector(`option[value="${codec}"]`);
+      if (option) {
+        option.disabled = !available;
+        if (!available && !option.dataset.baseLabel) option.dataset.baseLabel = option.textContent;
+        if (!available) option.textContent = option.dataset.baseLabel + " · Not available in this FFmpeg build";
+      }
+    });
+    if ($( "codec" ).selectedOptions[0]?.disabled) {
+      const firstAvailable = [...$("codec").options].find((option) => !option.disabled);
+      if (firstAvailable) {
+        $("codec").value = firstAvailable.value;
+        $("codec").dispatchEvent(new Event("change"));
+      }
+    }
     if (!state.ffmpegAvailable) {
       notify("FFmpeg and FFprobe are required. Install both executables and ensure they are available on PATH.", true);
     }

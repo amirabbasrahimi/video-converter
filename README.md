@@ -25,8 +25,11 @@ VideoConverter is a free, open-source, local-first video converter and compresso
 - Add multiple videos, drag and drop files, or import a folder.
 - Edit output filenames before conversion.
 - Choose an output folder with the shared in-app directory browser.
-- H.264, H.265/HEVC and VP9 encoding where supported by the installed FFmpeg build; configurable quality (CRF), output format and encoding preset.
-- Visual trimming, CRF-based size estimates and two-pass target-size mode.
+- H.264, H.265/HEVC, VP9 and AV1 (SVT-AV1) encoding when supported by the installed FFmpeg build.
+- Smart Quality mode: analyzes five representative lossless samples, searches for the smallest CRF that meets the selected SSIM threshold, validates the full output and re-encodes at higher quality if necessary.
+- Manual CRF mode and two-pass target-size mode remain available. AV1 currently supports Smart Quality and manual CRF, not target-size mode.
+- Preserves source bit depth and compatible pixel formats (including 10-bit) where the selected FFmpeg encoder supports them.
+- Visual trimming, output-size guidance, editable output names and batch queue.
 - Batch conversion queue, per-file progress, ETA, cancellation and diagnostics.
 - Local FFmpeg processing; no media upload or cloud account.
 
@@ -34,11 +37,13 @@ VideoConverter is a free, open-source, local-first video converter and compresso
 
 - Visual per-video trimming with an in-browser video player and draggable in/out handles.
 - MP4, MKV, MOV, AVI and WebM output with supported codec choices.
-- CRF-based size estimate, two-pass target-size mode, editable output names and batch queue.
+- Smart Quality reports both sample and full-video SSIM. SSIM is a structural similarity metric, not a perfect perceptual guarantee; the chosen profile controls the minimum target.
 - Output-folder browser, elapsed time, progress, logs and exportable diagnostics.
 - Runs locally; Docker mode restricts file access to explicitly mounted paths.
 
 The desktop and Web editions share the same frontend assets and conversion API, so features and UI changes are delivered together instead of being reimplemented in separate interfaces.
+
+See [Smart Compression engineering notes](docs/SMART_COMPRESSION.md) for the quality-analysis pipeline, codec trade-offs, benchmark limitations and known constraints.
 
 ## Downloads
 
